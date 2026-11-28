@@ -21,6 +21,7 @@ from homeassistant.util import dt as dt_util
 from .model import change, decide, initial_data, supported_temperature, target, valve_override_temperature
 from .learning import add_sample, estimate_minutes, upcoming_blocks
 from .mqtt_topics import bridge_devices, discover_topic
+from .native_schedule import compile_week
 from .usage import advance
 
 DOMAIN = "ma_maison_chauffage"
@@ -78,6 +79,7 @@ class HeatingRuntime:
         self.data = initial_data()
         self.memory = {}
         self.learning = {}
+        self.overheated_rooms = {}
         self.usage = {"days": {}, "reset_at": None}
         self.usage_last_at = None
         self.usage_last_state = None
@@ -102,6 +104,14 @@ class HeatingRuntime:
         self.mqtt_bridge_unsub = None
         self.mqtt_bridges = {}
         self.discovered_topics = {}
+        self.mqtt_payloads = {}
+        self.bridge_models = {}
+        self.native_attempts = {}
+        self.native_programs = {}
+        self.native_errors = {}
+        self.native_mismatches = {}
+        self.native_rejected = {}
+        self.native_tasks = {}
 
     async def load(self):
         saved = await self.store.async_load()
@@ -201,6 +211,10 @@ class HeatingRuntime:
             room = next((r for r in self.data["rooms"] if r["id"] == room_id), None)
             if not room:
                 return
+            if (self.data["settings"].get("native_schedule_enabled") and self.snapshot(room["entity"])
+                    and self.snapshot(room["entity"])["state"] == "auto"
+                    and self.native_transition_matches(room_id, value, now)):
+                return
             recent = [(sent, at) for sent, at in self.sent_setpoints.get(room_id, []) if now - at < 120]
             self.sent_setpoints[room_id] = recent
             numeric = valve_override_temperature(room, self.data["settings"], value, {sent for sent, _ in recent}, now)
@@ -214,6 +228,25 @@ class HeatingRuntime:
                 task.cancel()
             self.retry_after.pop(room_id, None)
             self.publish()
+
+    def native_transition_matches(self, room_id, value, now):
+        """Distinguish an Auto schedule transition from a physical dial change."""
+        program = self.native_programs.get(room_id)
+        if not program:
+            return False
+        try:
+            zone_name = getattr(getattr(self.hass, "config", None), "time_zone", "UTC")
+            zone = timezone.utc if zone_name == "UTC" else ZoneInfo(zone_name)
+            local = datetime.fromtimestamp(now, zone)
+            key = "weekly_schedule_" + ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")[local.weekday()]
+            minute = local.hour * 60 + local.minute
+            transitions = [(int(stamp[:2]) * 60 + int(stamp[3:]), float(temp))
+                           for stamp, temp in (item.split("/") for item in program[key].split())]
+            expected = next((temp for at, temp in reversed(transitions) if at <= minute), None)
+            coming = next((temp for at, temp in transitions if 0 < at - minute <= 2), None)
+            return value in (expected, coming)
+        except (KeyError, ValueError, TypeError, ZoneInfoNotFoundError):
+            return False
 
     async def start(self, _event=None):
         self.started = True
@@ -253,11 +286,17 @@ class HeatingRuntime:
     @callback
     def mqtt_bridge_message(self, message):
         try:
-            devices = bridge_devices(json.loads(message.payload))
+            payload = json.loads(message.payload)
+            devices = bridge_devices(payload)
         except (TypeError, ValueError):
             return
         if devices is None:
             return
+        self.bridge_models[message.topic] = {
+            item.get("friendly_name"): (item.get("definition") or {}).get("model") or item.get("model_id")
+            for item in payload if isinstance(item, dict) and isinstance(item.get("friendly_name"), str)
+            and isinstance(item.get("definition") or {}, dict)
+        }
         if self.mqtt_bridges.get(message.topic) == devices:
             return
         self.mqtt_bridges[message.topic] = devices
@@ -277,7 +316,10 @@ class HeatingRuntime:
         except (TypeError, ValueError):
             return
         if raw is None:
+            if isinstance(payload, dict):
+                self.mqtt_payloads[message.topic] = {**self.mqtt_payloads.get(message.topic, {}), **payload}
             return
+        self.mqtt_payloads[message.topic] = {**self.mqtt_payloads.get(message.topic, {}), **payload}
         state = self.normalize_heat_state(raw)
         if state is None:
             self.mqtt_states.pop(message.topic, None)
@@ -310,6 +352,79 @@ class HeatingRuntime:
                 return state, "climate"
         return None, "indisponible"
 
+    def native_topic(self, room):
+        """Only send weekly programs to an identified SONOFF TRV-ZBT."""
+        topic = room.get("running_state_topic") or self.discovered_topics.get(room["id"])
+        if not topic:
+            return None
+        for bridge, models in self.bridge_models.items():
+            prefix = bridge.removesuffix("/bridge/devices") + "/"
+            if bridge.endswith("/bridge/devices") and topic.startswith(prefix) and models.get(topic[len(prefix):]) == "TRV-ZBT":
+                return topic
+        return None
+
+    def native_ready(self, room, settings, now):
+        if not settings.get("native_schedule_enabled") or self.schedule_data is None:
+            return False
+        topic = self.native_topic(room)
+        if not topic:
+            return False
+        try:
+            program = compile_week(room, settings, self.schedule_data)
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            self.native_errors[room["id"]] = "Planning vanne non synchronisable : " + str(exc)
+            return False
+        self.native_programs[room["id"]] = program
+        signature = tuple(program.items())
+        if self.native_rejected.get(room["id"]) == signature:
+            return False
+        reported = self.mqtt_payloads.get(topic, {})
+        if all(self.same_native_day(reported.get(key), value) for key, value in program.items()) and str(reported.get("schedule_active_group")) == "1":
+            self.native_attempts.pop(room["id"], None)
+            self.native_errors.pop(room["id"], None)
+            return True
+        previous = self.native_attempts.get(room["id"])
+        count = previous[2] if previous and previous[0] == signature else 0
+        if count >= 3:
+            self.native_errors[room["id"]] = "La vanne ne confirme pas les sept journées ; pilotage par la carte conservé."
+            return False
+        if room["id"] not in self.native_tasks and (previous is None or previous[0] != signature or now - previous[1] >= 60):
+            self.native_attempts[room["id"]] = (signature, now, count + 1)
+            self.native_tasks[room["id"]] = self.hass.async_create_task(self.publish_native_program(room, topic, program))
+        return False
+
+    @staticmethod
+    def same_native_day(reported, expected):
+        try:
+            parse = lambda text: [(stamp, float(value)) for stamp, value in (part.split("/") for part in text.split())]
+            return isinstance(reported, str) and parse(reported) == parse(expected)
+        except (ValueError, TypeError):
+            return False
+
+    async def publish_native_program(self, room, topic, program):
+        try:
+            desired = {"schedule_group_to_edit": "1", **program, "schedule_active_group": "1"}
+            await self.service("mqtt", "publish", {"topic": topic + "/set", "payload": json.dumps(desired), "qos": 1})
+            await self.service("mqtt", "publish", {"topic": topic + "/get", "payload": json.dumps({key: "" for key in desired}), "qos": 1})
+        except Exception as exc:
+            self.native_errors[room["id"]] = "Synchronisation vanne impossible : " + str(exc)
+            _LOGGER.warning("Synchronisation du planning impossible pour %s: %s", room["entity"], exc)
+        finally:
+            self.native_tasks.pop(room["id"], None)
+
+    def queue_native_auto(self, room):
+        if room["id"] not in self.tasks:
+            task = self.hass.async_create_task(self.enable_native_auto(room))
+            self.tasks[room["id"]] = task
+            task.add_done_callback(lambda finished: self.tasks.pop(room["id"], None) if self.tasks.get(room["id"]) is finished else None)
+
+    async def enable_native_auto(self, room):
+        try:
+            await self.service("climate", "set_hvac_mode", {"entity_id": room["entity"], "hvac_mode": "auto"})
+        except Exception as exc:
+            self.native_errors[room["id"]] = "Mode Auto de la vanne impossible : " + str(exc)
+            _LOGGER.warning("Mode Auto impossible pour %s: %s", room["entity"], exc)
+
     async def stop(self):
         async with self.lock:
             relay = self.data["settings"]["relay"]
@@ -325,6 +440,9 @@ class HeatingRuntime:
             for task in self.tasks.values():
                 task.cancel()
             self.tasks.clear()
+            for task in self.native_tasks.values():
+                task.cancel()
+            self.native_tasks.clear()
             external_tasks = getattr(self, "external_temperature_tasks", {})
             for task in external_tasks.values():
                 task.cancel()
@@ -355,7 +473,7 @@ class HeatingRuntime:
             return await self.hass.services.async_call(domain, action, data, **kwargs)
 
     async def command(self, call):
-        # Both room administration and controls require an administrator in v3.
+        # Room administration and controls require an administrator.
         user = await self.hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
         if user is None or not user.is_admin:
             raise ServiceValidationError("Un compte administrateur est requis.")
@@ -451,6 +569,10 @@ class HeatingRuntime:
                 self.schedule_data_at = 0
             if operation != "reorder_rooms":
                 self.command_errors.clear()
+                self.native_attempts.clear()
+                self.native_errors.clear()
+                self.native_mismatches.clear()
+                self.native_rejected.clear()
                 getattr(self, "external_temperature_errors", {}).clear()
                 self.retry_after.clear()
                 for task in self.tasks.values():
@@ -462,6 +584,9 @@ class HeatingRuntime:
                 external_tasks.clear()
             if operation == "retry" or settings["relay"] != previous["relay"]:
                 self.reset = True
+            if operation == "retry":
+                self.native_attempts.clear()
+                self.native_errors.clear()
             self.publish()
         if operation in ("save_room", "remove_room"):
             await self.sync_mqtt_topics()
@@ -518,7 +643,8 @@ class HeatingRuntime:
             return value, profile
         minutes = (next_time - now) / 60
         state = self.snapshot(room["entity"])
-        current = state["attributes"].get("current_temperature") if state else None
+        external, _ = self.external_temperature(room)
+        current = external if external is not None else (state["attributes"].get("current_temperature") if state else None)
         outdoor_state = self.snapshot(settings.get("outdoor_sensor", ""))
         try:
             outdoor = float(outdoor_state["state"]) if outdoor_state and outdoor_state["attributes"].get("unit_of_measurement") == "°C" else None
@@ -672,7 +798,7 @@ class HeatingRuntime:
         async with self.lock:
             now, s = time.time(), self.data["settings"]
             schedule = self.snapshot(s["active_schedule"])
-            if s["enabled"] and s["anticipation_enabled"] and s["active_schedule"]:
+            if s["enabled"] and (s["anticipation_enabled"] or s.get("native_schedule_enabled")) and s["active_schedule"]:
                 if self.schedule_data is None or now - self.schedule_data_at >= 60:
                     try:
                         response = await self.service("schedule", "get_schedule", {"entity_id": s["active_schedule"]}, return_response=True)
@@ -692,10 +818,32 @@ class HeatingRuntime:
                 except Exception:
                     _LOGGER.warning("Aperçu du planning indisponible pour %s", room["entity"], exc_info=True)
                     planning_value, planning_profile = None, "planning indisponible"
+                native_synced = self.native_ready(room, s, now) if s["enabled"] and s.get("native_schedule_enabled") else False
+                use_native = (native_synced and value is not None and room["mode"] == "planning" and not s["absent"] and not paused
+                              and not (room.get("override") and room["override"]["until"] > now)
+                              and value == planning_value and profile not in ("anticipation chauffe", "anticipation arrêt"))
                 attrs = state["attributes"] if state else {}
+                if use_native and state and state["state"] == "auto" and attrs.get("temperature") != value:
+                    since = self.native_mismatches.setdefault(room["id"], now)
+                    if now - since >= 90:
+                        self.native_rejected[room["id"]] = tuple(self.native_programs[room["id"]].items())
+                        self.native_errors[room["id"]] = "Consigne Auto différente du planning ; pilotage par la carte rétabli."
+                        use_native = False
+                else:
+                    self.native_mismatches.pop(room["id"], None)
                 heat_state, heat_source = self.room_heat_state(room, attrs)
                 external_temp, external_fault = self.external_temperature(room)
                 current_temp = external_temp if external_temp is not None else attrs.get("current_temperature")
+                # A stale or inconsistent TRV heating state must not keep the boiler on
+                # when the measured room temperature is already well above its target.
+                previous_target = self.overheated_rooms.get(room["id"])
+                if previous_target is not None and (value != previous_target or not isinstance(current_temp, (int, float))
+                                                    or current_temp <= value - .2):
+                    self.overheated_rooms.pop(room["id"], None)
+                if (heat_state == "heating" and isinstance(current_temp, (int, float))
+                        and isinstance(value, (int, float)) and current_temp >= value + .5):
+                    self.overheated_rooms[room["id"]] = value
+                heat_inhibited = room["id"] in self.overheated_rooms
                 if room.get("external_temperature_input") and external_fault is None:
                     external_input = self.snapshot(room["external_temperature_input"])
                     if not external_input or external_input["state"] in ("unknown", "unavailable"):
@@ -737,7 +885,11 @@ class HeatingRuntime:
                     if changed or samples != learned:
                         self.learning[room["id"]] = samples
                         learning_changed = True
-                if value is not None and state and state["state"] not in ("unknown", "unavailable") and fault not in ("Consigne hors limites de la vanne", "Dernier contact trop ancien"):
+                if (use_native and state and state["state"] not in ("unknown", "unavailable")
+                        and fault not in ("Consigne hors limites de la vanne", "Dernier contact trop ancien")):
+                    if state["state"] != "auto":
+                        self.queue_native_auto(room)
+                elif value is not None and state and state["state"] not in ("unknown", "unavailable") and fault not in ("Consigne hors limites de la vanne", "Dernier contact trop ancien"):
                     if state["state"] != "heat" or attrs.get("temperature") != value or room["id"] in self.command_errors:
                         self.queue_setpoint(room, value, now)
                 elif paused and state and state["state"] == "heat":
@@ -745,13 +897,20 @@ class HeatingRuntime:
                 fault = fault or self.command_errors.get(room["id"])
                 if fault:
                     faults.append(room["name"] + " : " + fault)
-                elif s["enabled"] and not paused and heat_state == "heating":
+                elif s["enabled"] and not paused and heat_state == "heating" and not heat_inhibited:
                     heating.append(room["id"])
                 rows.append({"id": room["id"], "mqtt_auto_detected": bool(self.discovered_topics.get(room["id"])),
                              "current_temperature": current_temp,
                              "temperature": attrs.get("temperature"), "target": value, "profile": profile,
                              "planning_target": planning_value, "planning_profile": planning_profile,
-                             "hvac_action": heat_state, "heat_source": heat_source, "fault": fault,
+                             "hvac_action": heat_state, "heat_source": heat_source, "heat_inhibited": heat_inhibited,
+                             "native_schedule": ("active" if use_native and state and state["state"] == "auto"
+                                                 else "ready" if native_synced
+                                                 else "unsupported" if s.get("native_schedule_enabled") and not self.native_topic(room)
+                                                 else "error" if self.native_errors.get(room["id"])
+                                                 else "syncing" if s.get("native_schedule_enabled") else "inactive"),
+                             "native_error": self.native_errors.get(room["id"]),
+                             "fault": fault,
                              "anticipation_minutes": round(warm_minutes), "anticipation_cool_minutes": round(cool_minutes),
                              "learning_samples": warm_count, "learning_cool_samples": cool_count,
                              "anticipating": anticipating or stopping_early, "paused": paused})
@@ -782,4 +941,3 @@ class HeatingRuntime:
                 except Exception:
                     _LOGGER.debug("Notification indisponible", exc_info=True)
             self.publish()
-

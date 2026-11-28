@@ -14,6 +14,7 @@ def initial_data():
         "active_schedule": "", "temperature_sets": {}, "confirm_seconds": 30, "stop_seconds": 30,
         "minimum_off": 180, "freshness_minutes": 120,
         "anticipation_enabled": True, "anticipation_window_days": 14, "outdoor_sensor": "",
+        "native_schedule_enabled": False,
     }}
 
 
@@ -187,7 +188,7 @@ def change(data, operation, payload, now):
         previous = deepcopy(settings)
         settings.update(payload)
         settings["house_name"] = label(settings["house_name"])
-        for key in ("enabled", "absent", "anticipation_enabled"):
+        for key in ("enabled", "absent", "anticipation_enabled", "native_schedule_enabled"):
             if not isinstance(settings[key], bool):
                 raise ValueError("Valeur oui/non attendue.")
         entity_id(settings["relay"], "switch", optional=not settings["enabled"])
@@ -275,4 +276,3 @@ def decide(settings, count, heating, faults, actual, old, now, reset=False):
     return {"wanted": wanted, "since": since, "off_since": off_since, "actual": actual,
             "desired": desired, "attempts": attempts + int(send),
             "last_attempt": now if send else last}, send
-
