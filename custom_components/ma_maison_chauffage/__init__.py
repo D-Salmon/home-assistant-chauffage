@@ -112,6 +112,7 @@ class HeatingRuntime:
         self.native_mismatches = {}
         self.native_rejected = {}
         self.native_tasks = {}
+        self.native_audit_at = {}
 
     async def load(self):
         saved = await self.store.async_load()
@@ -231,9 +232,14 @@ class HeatingRuntime:
 
     def native_transition_matches(self, room_id, value, now):
         """Distinguish an Auto schedule transition from a physical dial change."""
+        expected, coming = self.native_expected(room_id, now)
+        return value in (expected, coming) if expected is not None else False
+
+    def native_expected(self, room_id, now):
+        """Return the current and imminent setpoints from the compiled program."""
         program = self.native_programs.get(room_id)
         if not program:
-            return False
+            return None, None
         try:
             zone_name = getattr(getattr(self.hass, "config", None), "time_zone", "UTC")
             zone = timezone.utc if zone_name == "UTC" else ZoneInfo(zone_name)
@@ -244,9 +250,9 @@ class HeatingRuntime:
                            for stamp, temp in (item.split("/") for item in program[key].split())]
             expected = next((temp for at, temp in reversed(transitions) if at <= minute), None)
             coming = next((temp for at, temp in transitions if 0 < at - minute <= 2), None)
-            return value in (expected, coming)
+            return expected, coming
         except (KeyError, ValueError, TypeError, ZoneInfoNotFoundError):
-            return False
+            return None, None
 
     async def start(self, _event=None):
         self.started = True
@@ -370,7 +376,27 @@ class HeatingRuntime:
         if not topic:
             return False
         try:
-            program = compile_week(room, settings, self.schedule_data)
+            lead = None
+            if settings.get("anticipation_enabled"):
+                outdoor_state = self.snapshot(settings.get("outdoor_sensor", ""))
+                try:
+                    outdoor = (float(outdoor_state["state"]) if outdoor_state
+                               and outdoor_state["attributes"].get("unit_of_measurement") == "°C" else None)
+                except (TypeError, ValueError):
+                    outdoor = None
+                samples = self.learning.get(room["id"], [])
+                estimates = {}
+
+                def lead(previous, following):
+                    key = (previous, following)
+                    if key not in estimates:
+                        estimates[key] = (estimate_minutes(samples, previous, following, now,
+                                                           settings["anticipation_window_days"],
+                                                           following > previous, outdoor)[0]
+                                          if previous != following else 0)
+                    return estimates[key]
+
+            program = compile_week(room, settings, self.schedule_data, lead)
         except (AttributeError, KeyError, TypeError, ValueError) as exc:
             self.native_errors[room["id"]] = "Planning vanne non synchronisable : " + str(exc)
             return False
@@ -382,6 +408,10 @@ class HeatingRuntime:
         if all(self.same_native_day(reported.get(key), value) for key, value in program.items()) and str(reported.get("schedule_active_group")) == "1":
             self.native_attempts.pop(room["id"], None)
             self.native_errors.pop(room["id"], None)
+            last_audit = self.native_audit_at.setdefault(room["id"], now)
+            if now - last_audit >= 1800 and room["id"] not in self.native_tasks:
+                self.native_audit_at[room["id"]] = now
+                self.native_tasks[room["id"]] = self.hass.async_create_task(self.read_native_program(room, topic, program))
             return True
         previous = self.native_attempts.get(room["id"])
         count = previous[2] if previous and previous[0] == signature else 0
@@ -409,6 +439,16 @@ class HeatingRuntime:
         except Exception as exc:
             self.native_errors[room["id"]] = "Synchronisation vanne impossible : " + str(exc)
             _LOGGER.warning("Synchronisation du planning impossible pour %s: %s", room["entity"], exc)
+        finally:
+            self.native_tasks.pop(room["id"], None)
+
+    async def read_native_program(self, room, topic, program):
+        """Re-read the valve program periodically to detect independent edits."""
+        try:
+            desired = {"schedule_active_group": "", **{key: "" for key in program}}
+            await self.service("mqtt", "publish", {"topic": topic + "/get", "payload": json.dumps(desired), "qos": 1})
+        except Exception as exc:
+            self.native_errors[room["id"]] = "Vérification du planning impossible : " + str(exc)
         finally:
             self.native_tasks.pop(room["id"], None)
 
@@ -811,7 +851,6 @@ class HeatingRuntime:
             for room in self.data["rooms"]:
                 state = self.snapshot(room["entity"])
                 paused = self.room_paused(room, now)
-                value, profile = (None, "pause") if paused else self.desired_target(room, schedule, now)
                 planning_room = {**room, "mode": "planning", "override": None}
                 try:
                     planning_value, planning_profile = target(planning_room, s, schedule, now)
@@ -819,9 +858,17 @@ class HeatingRuntime:
                     _LOGGER.warning("Aperçu du planning indisponible pour %s", room["entity"], exc_info=True)
                     planning_value, planning_profile = None, "planning indisponible"
                 native_synced = self.native_ready(room, s, now) if s["enabled"] and s.get("native_schedule_enabled") else False
+                value, profile = (None, "pause") if paused else self.desired_target(room, schedule, now)
+                native_value = self.native_expected(room["id"], now)[0] if native_synced else None
+                if (native_value is not None and room["mode"] == "planning" and not s["absent"] and not paused
+                        and not (room.get("override") and room["override"]["until"] > now)
+                        and planning_value is not None):
+                    value = native_value
+                    if value != planning_value:
+                        profile = "anticipation chauffe" if value > planning_value else "anticipation arrêt"
                 use_native = (native_synced and value is not None and room["mode"] == "planning" and not s["absent"] and not paused
                               and not (room.get("override") and room["override"]["until"] > now)
-                              and value == planning_value and profile not in ("anticipation chauffe", "anticipation arrêt"))
+                              and native_value is not None and value == native_value)
                 attrs = state["attributes"] if state else {}
                 if use_native and state and state["state"] == "auto" and attrs.get("temperature") != value:
                     since = self.native_mismatches.setdefault(room["id"], now)
@@ -941,3 +988,4 @@ class HeatingRuntime:
                 except Exception:
                     _LOGGER.debug("Notification indisponible", exc_info=True)
             self.publish()
+

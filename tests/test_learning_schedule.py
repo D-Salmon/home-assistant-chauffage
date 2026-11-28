@@ -26,6 +26,13 @@ class LearningScheduleTests(unittest.TestCase):
         self.assertEqual(transitions[2],
                          (datetime(2026, 11, 24, 6, 30, tzinfo=timezone.utc).timestamp(), "eco"))
 
+    def test_home_assistant_end_of_day_is_next_midnight(self):
+        now = datetime(2026, 11, 23, 22, 0, tzinfo=timezone.utc)
+        blocks = {"monday": [{"from": "23:30:00", "to": "23:59:59.999999", "data": {"profil": "nuit"}}]}
+        transitions = learning.upcoming_blocks(blocks, now)
+        self.assertEqual(transitions[1],
+                         (datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc).timestamp(), "eco"))
+
 
 if __name__ == "__main__":
     unittest.main()

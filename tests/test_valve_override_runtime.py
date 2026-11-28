@@ -89,6 +89,7 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.runtime.native_mismatches = {}
         self.runtime.native_rejected = {}
         self.runtime.native_tasks = {}
+        self.runtime.native_audit_at = {}
         self.runtime.mqtt_unsubs = {}
         self.runtime.mqtt_bridge_unsub = None
         self.runtime.mqtt_bridges = {}
@@ -306,7 +307,7 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.runtime.discovered_topics[room["id"]] = topic
         self.runtime.bridge_models = {"zigbee2mqtt/bridge/devices": {"Vanne Valentine": "TRV-ZBT"}}
         self.runtime.schedule_data = {}
-        self.runtime.data["settings"]["native_schedule_enabled"] = True
+        self.runtime.data["settings"].update(native_schedule_enabled=True, anticipation_enabled=False)
         self.runtime.service = AsyncMock()
         self.assertFalse(self.runtime.native_ready(room, self.runtime.data["settings"], 1100))
         self.assertEqual(len(self.created), 1)
@@ -318,12 +319,47 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.assertFalse(self.runtime.native_transition_matches(room["id"], 22, 1101))
         self.assertTrue(self.runtime.same_native_day("00:00/17.0 06:30/21.0", "00:00/17 06:30/21"))
 
+    def test_native_schedule_is_read_again_after_thirty_minutes(self):
+        room = self.runtime.data["rooms"][0]
+        topic = "zigbee2mqtt/Vanne Valentine"
+        self.runtime.discovered_topics[room["id"]] = topic
+        self.runtime.bridge_models = {"zigbee2mqtt/bridge/devices": {"Vanne Valentine": "TRV-ZBT"}}
+        self.runtime.schedule_data = {}
+        self.runtime.data["settings"].update(native_schedule_enabled=True, anticipation_enabled=False)
+        self.runtime.service = AsyncMock()
+        program = runtime_module.compile_week(room, self.runtime.data["settings"], {})
+        self.runtime.mqtt_payloads[topic] = {**program, "schedule_active_group": "1"}
+        self.assertTrue(self.runtime.native_ready(room, self.runtime.data["settings"], 1800))
+        self.assertEqual(self.created, [])
+        self.assertTrue(self.runtime.native_ready(room, self.runtime.data["settings"], 2000))
+        self.assertEqual(self.created, [])
+        self.assertTrue(self.runtime.native_ready(room, self.runtime.data["settings"], 3600))
+        complete(self.created.pop())
+        self.assertEqual(self.runtime.service.await_count, 1)
+
+    def test_learned_anticipation_is_written_into_native_program(self):
+        room = self.runtime.data["rooms"][0]
+        topic = "zigbee2mqtt/Vanne Valentine"
+        self.runtime.discovered_topics[room["id"]] = topic
+        self.runtime.bridge_models = {"zigbee2mqtt/bridge/devices": {"Vanne Valentine": "TRV-ZBT"}}
+        self.runtime.schedule_data = {"monday": [
+            {"from": "07:00:00", "to": "22:00:00", "data": {"profil": "confort"}},
+        ]}
+        self.runtime.data["settings"].update(native_schedule_enabled=True, anticipation_enabled=True)
+        self.runtime.snapshot = lambda *_: None
+        self.runtime.service = AsyncMock()
+        with patch.object(runtime_module, "estimate_minutes", side_effect=lambda *args: (45 if args[5] else 30, 3)):
+            self.assertFalse(self.runtime.native_ready(room, self.runtime.data["settings"], 1100))
+        program = self.runtime.native_programs[room["id"]]
+        self.assertEqual(program["weekly_schedule_monday"], "00:00/17 06:15/20 21:30/17")
+        complete(self.created.pop())
+
     def test_native_sync_stops_retrying_after_three_unconfirmed_writes(self):
         room = self.runtime.data["rooms"][0]
         self.runtime.discovered_topics[room["id"]] = "zigbee2mqtt/Vanne Valentine"
         self.runtime.bridge_models = {"zigbee2mqtt/bridge/devices": {"Vanne Valentine": "TRV-ZBT"}}
         self.runtime.schedule_data = {}
-        self.runtime.data["settings"]["native_schedule_enabled"] = True
+        self.runtime.data["settings"].update(native_schedule_enabled=True, anticipation_enabled=False)
         self.runtime.service = AsyncMock()
         for now in (1000, 1060, 1120, 1180):
             self.assertFalse(self.runtime.native_ready(room, self.runtime.data["settings"], now))
@@ -348,6 +384,8 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.runtime.schedule_data = {}
         self.runtime.schedule_data_at = 1100
         self.runtime.native_ready = Mock(return_value=True)
+        self.runtime.native_programs[room["id"]] = {"weekly_schedule_thursday": "00:00/20"}
+        self.runtime.hass.config = SimpleNamespace(time_zone="UTC")
         self.runtime.queue_native_auto = Mock()
         self.runtime.queue_setpoint = Mock()
         self.runtime.last_notice = ""
@@ -367,6 +405,37 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.runtime.queue_native_auto.assert_called_once_with(room)
         self.runtime.queue_setpoint.assert_not_called()
 
+    def test_early_native_transition_stays_in_auto_and_requests_heat(self):
+        room = self.runtime.data["rooms"][0]
+        room["override"] = None
+        self.runtime.data["settings"].update(native_schedule_enabled=True, anticipation_enabled=True,
+                                             active_schedule="schedule.classique")
+        self.runtime.schedule_data = {}
+        self.runtime.schedule_data_at = 23400
+        self.runtime.native_programs[room["id"]] = {"weekly_schedule_thursday": "00:00/17 06:15/20 21:30/17"}
+        self.runtime.native_ready = Mock(return_value=True)
+        self.runtime.queue_native_auto = Mock()
+        self.runtime.queue_setpoint = Mock()
+        self.runtime.last_notice = ""
+        self.runtime.status = {}
+        self.runtime.persist = AsyncMock()
+        self.runtime.service = AsyncMock()
+        self.runtime.hass.config = SimpleNamespace(time_zone="UTC")
+        self.runtime.snapshot = lambda entity: {
+            "climate.chambre": {"state": "heat", "attributes": {"temperature": 20, "current_temperature": 17,
+                                                       "hvac_action": "heating"}},
+            "schedule.classique": {"state": "off", "attributes": {}},
+            "switch.boiler": {"state": "off", "attributes": {}},
+        }.get(entity)
+        with patch.object(runtime_module.time, "time", return_value=23400), patch.object(
+            runtime_module, "estimate_minutes", return_value=(45, 3)
+        ), patch.object(runtime_module, "add_sample", return_value=([], False)):
+            complete(self.runtime.control_tick())
+        self.runtime.queue_native_auto.assert_called_once_with(room)
+        self.runtime.queue_setpoint.assert_not_called()
+        self.assertEqual(self.runtime.status["rooms"][0]["target"], 20)
+        self.assertEqual(self.runtime.status["rooms"][0]["profile"], "anticipation chauffe")
+
     def test_wrong_auto_setpoint_returns_to_card_control(self):
         room = self.runtime.data["rooms"][0]
         room["override"] = None
@@ -374,7 +443,8 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
                                              active_schedule="schedule.classique")
         self.runtime.schedule_data = {}
         self.runtime.schedule_data_at = 1300
-        self.runtime.native_programs[room["id"]] = {"weekly_schedule_monday": "00:00/20"}
+        self.runtime.native_programs[room["id"]] = {"weekly_schedule_thursday": "00:00/20"}
+        self.runtime.hass.config = SimpleNamespace(time_zone="UTC")
         self.runtime.native_ready = Mock(return_value=True)
         self.runtime.queue_setpoint = Mock()
         self.runtime.last_notice = ""
@@ -437,3 +507,4 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
