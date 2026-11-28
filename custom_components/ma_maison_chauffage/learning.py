@@ -51,7 +51,11 @@ def upcoming_blocks(schedule_data, now):
                 if not isinstance(profile, str) or not profile:
                     continue
                 for field, next_profile, priority in (("from", profile, 0), ("to", "eco", 1)):
-                    hour, minute, *_ = map(int, block[field].split(":"))
+                    value = str(block[field])
+                    if value == "23:59:59.999999":
+                        hour, minute = 24, 0
+                    else:
+                        hour, minute = (int(part) for part in value.split(":", 2)[:2])
                     event_day = day
                     if hour == 24 and minute == 0:
                         event_day = day.fromordinal(day.toordinal() + 1)
