@@ -56,10 +56,21 @@ card._hass = {states: {'switch.boiler': {state: 'off'}}};
 let sent;
 card.command = (...args) => { sent = args; };
 card.render();
+let renders = 0;
+const render = card.render.bind(card);
+card.render = () => { renders++; render(); };
 const drag = handles[0];
 drag.onpointerdown({pointerType: 'touch', pointerId: 1, clientY: 25, preventDefault() {}});
 drag.onpointermove({clientX: 20, clientY: 80});
+card.hass = {states: {
+  'sensor.heating': {entity_id: 'sensor.heating', attributes: {
+    integration: 'ma_maison_chauffage', configuration: card.model, status: card.status,
+  }},
+  'switch.boiler': {state: 'off'},
+}};
+assert.equal(renders, 0, 'A Home Assistant update must not replace the dragged row');
 drag.onpointerup();
+assert.equal(card.sorting, false);
 assert.deepEqual(rows.map(item => item.dataset.sortId), ['r2', 'r1']);
 assert.equal(sent[0], 'reorder_rooms');
 assert.deepEqual(Array.from(sent[1].ids), ['r2', 'r1']);

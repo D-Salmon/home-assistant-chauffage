@@ -10,7 +10,7 @@
   const dialFromPoint=(x,y)=>{let angle=Math.atan2(y-105,x-120)*180/Math.PI;if(angle>=45&&angle<135)angle=x<120?135:405;else if(angle<135)angle+=360;return dialStep(5+(angle-135)*20/270);};
   class MaMaisonCard extends HTMLElement {
     static getStubConfig(){return {type:'custom:ma-maison-chauffage-card'};}
-    constructor(){super();this.attachShadow({mode:'open'});this.view='home';this.selected=null;this.dirty=false;this.dialTouched=false;this.busy=false;this.message='';this.pendingSettings=null;this.energyPeriod='month';this.energyResetConfirm=false;this.historyPeriod='24h';this.historyData=[];this.historyLoading=false;this.historyError='';}
+    constructor(){super();this.attachShadow({mode:'open'});this.view='home';this.selected=null;this.dirty=false;this.dialTouched=false;this.busy=false;this.sorting=false;this.message='';this.pendingSettings=null;this.energyPeriod='month';this.energyResetConfirm=false;this.historyPeriod='24h';this.historyData=[];this.historyLoading=false;this.historyError='';}
     setConfig(config){this.config=config;this.render();}
     set hass(hass){
       const previousRevision=this.model?.revision;
@@ -37,7 +37,7 @@
         }
         return;
       }
-      if(!this.busy&&!this.dirty&&!['edit','room','settings'].includes(this.view))this.render();
+      if(!this.busy&&!this.dirty&&!this.sorting&&!['edit','room','settings'].includes(this.view))this.render();
     }
     updateDial(value,writeInput=true){
       if(typeof value!=='number'||!Number.isFinite(value))return;
@@ -256,14 +256,16 @@
           const item=handle.closest('[data-sort-id]');
           const startY=e.clientY;
           let moved=false;
+          this.sorting=true;
           handle.setPointerCapture?.(e.pointerId);
           const finish=save=>{
             handle.onpointermove=null;handle.onpointerup=null;handle.onpointercancel=null;
             if(handle.hasPointerCapture?.(e.pointerId))handle.releasePointerCapture(e.pointerId);
             item.classList.remove('dragging');
-            if(!save||!moved){if(!save&&moved)this.render();return;}
+            this.sorting=false;
+            if(!save||!moved){if(moved)this.render();return;}
             const ids=Array.from(all('[data-sort-id]'),node=>node.dataset.sortId);
-            if(ids.join('|')!==m.rooms.map(room=>room.id).join('|'))this.command('reorder_rooms',{ids},m.revision,'home');
+            if(ids.join('|')!==this.model.rooms.map(room=>room.id).join('|'))this.command('reorder_rooms',{ids},this.model.revision,'home');
           };
           handle.onpointermove=move=>{
             if(!moved&&Math.abs(move.clientY-startY)<6)return;
