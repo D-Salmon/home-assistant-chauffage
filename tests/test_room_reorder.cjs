@@ -3,6 +3,12 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const registry = new Map();
+const listeners = new Map();
+const browserWindow = {
+  customCards: [],
+  addEventListener(type, listener) { listeners.set(type, listener); },
+  removeEventListener(type, listener) { if (listeners.get(type) === listener) listeners.delete(type); },
+};
 const rows = [];
 const parent = {
   insertBefore(item, before) {
@@ -39,7 +45,7 @@ class HTMLElement {
   }
 }
 vm.runInNewContext(fs.readFileSync('www/ma-maison-chauffage-card.js', 'utf8'), {
-  HTMLElement, window: {customCards: []}, customElements: {
+  HTMLElement, window: browserWindow, customElements: {
     get: name => registry.get(name), define: (name, value) => registry.set(name, value),
   },
 });
@@ -61,7 +67,8 @@ const render = card.render.bind(card);
 card.render = () => { renders++; render(); };
 const drag = handles[0];
 drag.onpointerdown({pointerType: 'touch', pointerId: 1, clientY: 25, preventDefault() {}});
-drag.onpointermove({clientX: 20, clientY: 80});
+assert.equal(typeof listeners.get('pointermove'), 'function', 'The gesture must keep tracking outside the handle');
+listeners.get('pointermove')({clientX: 20, clientY: 80, preventDefault() {}});
 card.hass = {states: {
   'sensor.heating': {entity_id: 'sensor.heating', attributes: {
     integration: 'ma_maison_chauffage', configuration: card.model, status: card.status,
@@ -69,8 +76,9 @@ card.hass = {states: {
   'switch.boiler': {state: 'off'},
 }};
 assert.equal(renders, 0, 'A Home Assistant update must not replace the dragged row');
-drag.onpointerup();
+listeners.get('pointerup')();
 assert.equal(card.sorting, false);
+assert.equal(listeners.has('pointermove'), false);
 assert.deepEqual(rows.map(item => item.dataset.sortId), ['r2', 'r1']);
 assert.equal(sent[0], 'reorder_rooms');
 assert.deepEqual(Array.from(sent[1].ids), ['r2', 'r1']);
