@@ -59,6 +59,7 @@ assert.match(card.shadowRoot.innerHTML,/class="history-target" points="[^"]+"/);
 assert.match(card.shadowRoot.innerHTML,/class="history-cursor" hidden/);
 assert.match(card.shadowRoot.innerHTML,/class="history-hit"/);
 assert.match(card.shadowRoot.innerHTML,/class="history-tooltip" hidden/);
+assert.match(card.shadowRoot.innerHTML,/\.history-tooltip\[hidden\]\{display:none\}/);
 (async()=>{
   card.historyPeriod='7d';
   card._hass.callWS=async request=>{

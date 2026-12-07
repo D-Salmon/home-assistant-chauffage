@@ -163,6 +163,8 @@ assert.equal(all('[data-room]').length,19);
 
 // The history cursor follows the graph and exposes the nearest time and values.
 card.view='history';card.selected=model.rooms[0].id;const historyNow=Date.now();card.historyStart=new Date(historyNow-86400000);card.historyEnd=new Date(historyNow);card.historyData=[{lu:(historyNow-3600000)/1000,a:{current_temperature:19,temperature:21}},{lu:historyNow/1000,a:{current_temperature:20,temperature:21}}];card.render();
-assert(q('.history-cursor').hasAttribute('hidden'));card.showHistoryCursor(.98);assert(!q('.history-cursor').hasAttribute('hidden'));assert.match(q('.history-tooltip').textContent,/Mesurée : 20 °C/);assert.match(q('.history-tooltip').textContent,/Consigne : 21 °C/);
+assert(q('.history-cursor').hasAttribute('hidden'));assert.equal(window.getComputedStyle(q('.history-tooltip')).display,'none');
+const historyChart=q('.history-chart'),historyHit=q('.history-hit');historyHit.getBoundingClientRect=()=>({left:0,width:320,top:0,height:170,right:320,bottom:170});historyHit.dispatchEvent(new window.PointerEvent('pointerdown',{bubbles:true,cancelable:true,clientX:20,pointerId:7,pointerType:'touch'}));historyHit.dispatchEvent(new window.PointerEvent('pointermove',{bubbles:true,cancelable:true,clientX:315,pointerId:7,pointerType:'touch'}));assert(!q('.history-cursor').hasAttribute('hidden'));assert.match(q('.history-tooltip').textContent,/Mesurée : 20 °C/);assert.match(q('.history-tooltip').textContent,/Consigne : 21 °C/);
+hass.states=states();card.hass=hass;assert.equal(q('.history-chart'),historyChart);assert(!q('.history-cursor').hasAttribute('hidden'));
 console.log('PASS: DOM simulé — ajout, profils, 20 pièces, échappement HTML, formulaires préservés, conflits, retrait confirmé et plannings.');
 await window.happyDOM.close();

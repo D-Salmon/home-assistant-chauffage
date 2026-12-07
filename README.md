@@ -1,6 +1,6 @@
 # Ma maison — Chauffage Home Assistant
 
-**Version 4.2.0 : diagnostic en direct, santé des vannes, aperçu sur 24 heures et historique interactif.**
+**Version 4.2.1 : diagnostic en direct, santé des vannes et historique interactif tactile corrigé.**
 
 Une intégration locale conserve une seule liste de pièces pour l’affichage, les consignes et la coordination chaudière. Le nombre de vannes n’est plus fixé à huit. Interface mobile inspirée de Home + Control pour des TRV Zigbee2MQTT et un relais chaudière à contact sec.
 

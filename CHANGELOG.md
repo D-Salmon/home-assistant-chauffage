@@ -1,5 +1,10 @@
 # Historique
 
+## 4.2.1 — 7 décembre 2026
+
+- Masque réellement l’infobulle de l’historique avant toute interaction, supprimant le pavé noir vide à l’ouverture.
+- Stabilise la courbe pendant les rafraîchissements Home Assistant et améliore le suivi du doigt par capture du pointeur.
+
 ## 4.2.0 — 7 décembre 2026
 
 - Actualise en direct le diagnostic détaillé d’une pièce lorsque son état, son anticipation ou sa synchronisation change.
