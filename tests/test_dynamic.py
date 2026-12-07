@@ -341,6 +341,27 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(room_id, self.runtime.store.value["learning"])
         self.assertNotIn(room_id, self.runtime.store.value["native_confirmed"])
 
+    async def test_schedule_change_invalidates_old_native_program_and_override(self):
+        self.add_entity(0)
+        self.hass.entities["schedule.vacances"] = SimpleNamespace(state="off", attributes={})
+        self.hass.entities["schedule.classique"] = SimpleNamespace(state="off", attributes={})
+        await self.command("save_room", {"entity": "climate.room_0", "name": "Room"})
+        schedules = [{"entity": "schedule.vacances", "name": "Vacances"},
+                     {"entity": "schedule.classique", "name": "Classique"}]
+        await self.command("settings", {"schedules": schedules, "active_schedule": "schedule.vacances"})
+        room_id = self.runtime.data["rooms"][0]["id"]
+        self.runtime.data["rooms"][0]["override"] = {"temperature": 12.0, "until": 99999}
+        old_program = {"weekly_schedule_monday": "00:00/12"}
+        self.runtime.native_confirmed[room_id] = {"topic": "zigbee2mqtt/Room", "program": old_program}
+        self.runtime.native_programs[room_id] = old_program
+        self.runtime.native_sources[room_id] = "vacances"
+        await self.command("settings", {"active_schedule": "schedule.classique"})
+        self.assertIsNone(self.runtime.data["rooms"][0]["override"])
+        self.assertNotIn(room_id, self.runtime.native_confirmed)
+        self.assertEqual(self.runtime.native_programs, {})
+        self.assertEqual(self.runtime.native_sources, {})
+        self.assertNotIn(room_id, self.runtime.store.value["native_confirmed"])
+
     async def test_stop_and_remove_work_even_when_entity_deleted(self):
         self.add_entity(0)
         await self.command("settings", {"relay": "switch.boiler"})

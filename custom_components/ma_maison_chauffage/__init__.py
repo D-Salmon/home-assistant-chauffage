@@ -249,10 +249,16 @@ class HeatingRuntime:
             # The TRV-ZBT can keep Auto while its dial temporarily changes the
             # setpoint. Ignore only a setpoint that belongs to a nearby scheduled
             # transition; a different value is a real physical override.
-            if (self.data["settings"].get("native_schedule_enabled") and self.snapshot(room["entity"])
-                    and self.snapshot(room["entity"])["state"] == "auto"):
-                if room_id not in self.native_programs or self.native_transition_matches(room_id, value, now):
-                    return
+            if self.data["settings"].get("native_schedule_enabled"):
+                state = self.snapshot(room["entity"])
+                if state and state["state"] == "auto":
+                    program = self.native_programs.get(room_id)
+                    confirmed = self.native_confirmed.get(room_id)
+                    # During a plan change the valve can still report the old low
+                    # setpoint. It is a schedule echo, not a physical dial action.
+                    if (not program or not confirmed or confirmed.get("program") != program
+                            or self.native_transition_matches(room_id, value, now)):
+                        return
             recent = [(sent, at) for sent, at in self.sent_setpoints.get(room_id, []) if now - at < 120]
             self.sent_setpoints[room_id] = recent
             numeric = valve_override_temperature(room, self.data["settings"], value, {sent for sent, _ in recent}, now)
@@ -817,6 +823,11 @@ class HeatingRuntime:
                     if external_input and self.hass.states.get(external_input) is None:
                         raise ValueError("Entrée External temperature introuvable : " + external_input)
                 settings, previous = new["settings"], self.data["settings"]
+                schedule_changed = settings["active_schedule"] != previous["active_schedule"]
+                if schedule_changed:
+                    for configured_room in new["rooms"]:
+                        if configured_room["mode"] == "planning":
+                            next_native_confirmed.pop(configured_room["id"], None)
                 if settings["relay"] != previous["relay"]:
                     old = self.hass.states.get(previous["relay"]) if previous["relay"] else None
                     if settings["enabled"] or previous["enabled"] or (previous["relay"] and (old is None or old.state != "off")):
@@ -849,9 +860,14 @@ class HeatingRuntime:
             self.native_confirmed = next_native_confirmed
             self.native_sync_history = next_sync_history
             self.native_sync_dirty = False
-            if settings["active_schedule"] != previous["active_schedule"]:
+            if schedule_changed:
                 self.schedule_data = None
                 self.schedule_data_at = 0
+                for task in self.native_tasks.values():
+                    task.cancel()
+                self.native_tasks.clear()
+                self.native_programs.clear()
+                self.native_sources.clear()
             if operation != "reorder_rooms":
                 self.command_errors.clear()
                 self.native_attempts.clear()

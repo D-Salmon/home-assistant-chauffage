@@ -451,11 +451,27 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         room = self.runtime.data["rooms"][0]
         room["override"] = None
         self.runtime.data["settings"]["native_schedule_enabled"] = True
-        self.runtime.native_programs[room["id"]] = {"weekly_schedule_thursday": "00:00/21"}
+        program = {"weekly_schedule_thursday": "00:00/21"}
+        self.runtime.native_programs[room["id"]] = program
+        self.runtime.native_confirmed[room["id"]] = {"topic": "zigbee2mqtt/Vanne Valentine", "program": program}
         self.runtime.snapshot = lambda entity: {"state": "auto", "attributes": {"temperature": 22}}
         with patch.object(runtime_module.time, "time", return_value=1100):
             complete(self.runtime.adopt_valve_setpoint(room["id"], 22))
         self.assertEqual(self.runtime.data["rooms"][0]["override"], {"temperature": 22.0, "until": 11900})
+
+    def test_unconfirmed_new_program_ignores_old_vacation_setpoint(self):
+        room = self.runtime.data["rooms"][0]
+        room["override"] = None
+        self.runtime.data["settings"]["native_schedule_enabled"] = True
+        old_program = {"weekly_schedule_thursday": "00:00/12"}
+        new_program = {"weekly_schedule_thursday": "00:00/17 06:00/20"}
+        self.runtime.native_programs[room["id"]] = new_program
+        self.runtime.native_confirmed[room["id"]] = {"topic": "zigbee2mqtt/Vanne Valentine", "program": old_program}
+        self.runtime.snapshot = lambda entity: {"state": "auto", "attributes": {"temperature": 12}}
+        with patch.object(runtime_module.time, "time", return_value=1100):
+            complete(self.runtime.adopt_valve_setpoint(room["id"], 12))
+        self.assertIsNone(room["override"])
+        self.runtime.store.async_save.assert_not_awaited()
 
     def test_learned_anticipation_is_written_into_native_program(self):
         room = self.runtime.data["rooms"][0]

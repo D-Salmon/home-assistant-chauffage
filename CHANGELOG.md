@@ -1,5 +1,10 @@
 # Historique
 
+## 4.2.2 — 7 décembre 2026
+
+- Empêche une ancienne consigne automatique du planning précédent d’être interprétée comme une dérogation pendant la synchronisation du nouveau planning.
+- Invalide la confirmation, annule les envois en cours et reconstruit les programmes des vannes dès que le planning actif change.
+
 ## 4.2.1 — 7 décembre 2026
 
 - Masque réellement l’infobulle de l’historique avant toute interaction, supprimant le pavé noir vide à l’ouverture.
