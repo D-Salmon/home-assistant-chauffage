@@ -4,11 +4,12 @@ import { Window } from 'happy-dom';
 
 const window = new Window({url:'http://ha.test'});
 const clone=x=>JSON.parse(JSON.stringify(x));
-let model={revision:0,rooms:[],settings:{enabled:false,absent:false,relay:'switch.boiler',schedules:[],active_schedule:'',confirm_seconds:30,stop_seconds:30,minimum_off:180,freshness_minutes:120}};
+let model={revision:0,rooms:[],settings:{enabled:false,absent:false,relay:'switch.boiler',schedules:[],active_schedule:'',confirm_seconds:30,stop_seconds:30,minimum_off:180,freshness_minutes:120,native_schedule_enabled:false,anticipation_enabled:true,anticipation_cooling_enabled:true,anticipation_window_days:14,outdoor_sensor:'',temperature_sets:{},house_name:'Ma maison'}};
 let calls=[];
+const liveStatus={};
 function states(){
   const result={
-    'sensor.registry':{entity_id:'sensor.registry',attributes:{integration:'ma_maison_chauffage',configuration:clone(model),status:{rooms:model.rooms.map(r=>({id:r.id,current_temperature:19,temperature:20,profile:r.mode})),relay:'off',faults:[]}}},
+    'sensor.registry':{entity_id:'sensor.registry',attributes:{integration:'ma_maison_chauffage',configuration:clone(model),status:{rooms:model.rooms.map(r=>({id:r.id,current_temperature:19,temperature:20,profile:r.mode,...liveStatus[r.id]})),relay:'off',faults:[]}}},
     'switch.boiler':{entity_id:'switch.boiler',attributes:{friendly_name:'Chaudière'}},
     'schedule.week':{entity_id:'schedule.week',attributes:{friendly_name:'Semaine'}},
     'sensor.outdoor':{entity_id:'sensor.outdoor',state:'8.5',attributes:{friendly_name:'Extérieur',unit_of_measurement:'°C'}},
@@ -63,6 +64,10 @@ input('#room-name','Chambre enfant');input('#room-entity','climate.valve_0');
 submit('#room-form');await settle();
 assert.equal(model.rooms.length,1);assert.equal(model.rooms[0].temperatures.absent,14);assert.equal(model.rooms[0].mode,'planning');
 assert.equal(card.view,'home');assert.equal(all('[data-room]').length,1);
+assert.equal(q('.control-badge').textContent.trim(),'Manuel');
+liveStatus[model.rooms[0].id]={native_schedule:'active',anticipation_minutes:45,anticipation_cool_minutes:30,learning_samples:7,learning_cool_samples:4,next_transition_at:Date.now()/1000+3600,next_transition_target:20,native_next_at:Date.now()/1000+900,native_next_target:20,native_program:{weekly_schedule_monday:'00:00/17 06:15/20'}};
+hass.states=states();card.hass=hass;
+assert.equal(q('.control-badge').textContent.trim(),'Auto');
 q('[data-room]').click();assert.equal(all('#mode').length,0);
 assert.equal(q('[data-nav="home"]').getAttribute('aria-pressed'),'true');
 q('[data-nav="home"]').click();assert.equal(card.view,'home');
@@ -72,6 +77,8 @@ assert.equal(q('.room-detail .hero-title h2').textContent,'Chambre enfant');
 assert.equal(q('.room-detail-temperature strong').textContent,'19 °C');
 assert.equal(q('.room-detail-target strong').textContent,'20 °C');
 assert.equal(q('.room-detail-override h3').textContent,'Consigne temporaire');
+assert.match(q('.room-diagnostics').textContent,/45 min/);
+assert.match(q('.room-diagnostics').textContent,/Fiable · 7 mesure/);
 assert.equal(q('.room-detail-override button[type="submit"]').disabled,true);
 assert.equal(q('#temperature-dial').getAttribute('aria-disabled'),'true');
 assert.equal(q('#override-minus').disabled,true);assert.equal(q('#override-plus').disabled,true);
@@ -80,8 +87,11 @@ assert.equal(q('.room-detail-temperature strong').textContent,'21 °C');
 assert.equal(all('#absent').length,0);
 q('#resume').click();await settle();assert.equal(calls.at(-1).operation,'resume');assert.equal(calls.at(-1).payload.mode,'planning');
 q('[data-nav="manage"]').click();q('[data-edit]').click();assert.equal(all('#mode').length,0);submit('#room-form');await settle();assert.equal(model.rooms[0].temperatures.eco,17);assert.equal(card.view,'home');
+model.settings.native_schedule_enabled=true;hass.states=states();card.hass=hass;q('[data-nav="manage"]').click();
+assert.match(q('.valve-diagnostics').textContent,/Horaire envoyé à la vanne/);
+q('[data-resync]').click();await settle();assert.equal(calls.at(-1).operation,'resync_native');
 model.settings.enabled=true;hass.states=states();card.hass=hass;
-q('[data-room]').click();
+q('[data-nav="home"]').click();q('[data-room]').click();
 assert.equal(q('.room-detail-override button[type="submit"]').disabled,false);
 assert.equal(q('#temperature-dial').getAttribute('aria-disabled'),'false');
 q('#override-plus').click();assert.equal(q('#override-temp').value,'20.5');
@@ -135,7 +145,10 @@ assert.equal(card.view,'home');
 assert(!calls.some(c=>c.operation==='settings'&&c.payload.enabled===true));
 
 // Bind arbitrary schedule entities via settings, without editing YAML.
-q('[data-nav="settings"]').click();q('#schedules option').selected=true;
+q('[data-nav="settings"]').click();assert.equal(q('#native-schedule-title').textContent,'Planning dans les vannes activé');
+q('#native-schedule-enabled').checked=false;q('#native-schedule-enabled').dispatchEvent(new window.Event('change',{bubbles:true}));assert.equal(q('#native-schedule-title').textContent,'Planning dans les vannes désactivé');
+q('#native-schedule-enabled').checked=true;q('#native-schedule-enabled').dispatchEvent(new window.Event('change',{bubbles:true}));assert.equal(q('#native-schedule-title').textContent,'Planning dans les vannes activé');
+assert.equal(q('#anticipation-cooling-enabled').checked,true);q('#schedules option').selected=true;
 submit('#settings-form');await settle();assert.equal(model.settings.active_schedule,'schedule.week');
 assert.equal(card.view,'home');
 q('#absent').click();await settle();assert.equal(model.settings.absent,true);

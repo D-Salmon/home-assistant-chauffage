@@ -34,7 +34,19 @@ def estimate_minutes(samples, current, target, now, window_days, warming, outdoo
         return fallback, 0
     weather_rates = [rate for rate, pair in rates if isinstance(outdoor, (int, float)) and all(isinstance(v, (int, float)) for v in pair) and abs(sum(pair) / 2 - outdoor) <= 5]
     usable = weather_rates if len(weather_rates) >= 3 else [rate for rate, _ in rates]
-    return min(180, max(5, abs(target - current) / median(usable))), len(usable)
+    learned = abs(target - current) / median(usable)
+    count = len(usable)
+    # Do not let one unusual observation move a whole weekly program. Keep the
+    # documented 30-minute default until three matching rates exist, then blend
+    # it out progressively before trusting the learned median at six samples.
+    if count < 3:
+        estimate = fallback
+    elif count < 6:
+        weight = (count - 2) / 4
+        estimate = fallback * (1 - weight) + learned * weight
+    else:
+        estimate = learned
+    return min(180, max(5, estimate)), count
 
 
 def upcoming_blocks(schedule_data, now):

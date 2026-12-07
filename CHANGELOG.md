@@ -1,5 +1,14 @@
 # Historique
 
+## 4.1.0 — 7 décembre 2026
+
+- Affiche sur chaque pièce un badge Auto, Manuel, Dérogation, Pause, Synchronisation ou Erreur.
+- Montre les anticipations de chauffe et d’arrêt, leur niveau de confiance, les horaires HA et ceux réellement envoyés à la vanne.
+- Permet de consulter les sept journées du programme natif et de forcer la resynchronisation d’une vanne compatible.
+- Rend l’apprentissage progressif : estimation par défaut jusqu’à trois vitesses valides, mélange jusqu’à six, puis estimation adaptative complète.
+- Ajoute un réglage indépendant pour désactiver l’arrêt anticipé sans couper l’anticipation de chauffe.
+- Actualise immédiatement les libellés des interrupteurs et corrige l’explication de l’envoi MQTT hebdomadaire.
+
 ## 4.0.4 — 7 décembre 2026
 
 - Réduit le bandeau bleu ou rouge de l’accueil, le nom de l’installation et la zone d’état du chauffage.

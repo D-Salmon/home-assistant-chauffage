@@ -108,6 +108,20 @@ class FixedModeOverrideTests(unittest.TestCase):
                 "id": self.room_id, "temperature": 20, "hours": 3,
             }, 1000)
 
+    def test_native_resync_validates_one_existing_room(self):
+        changed = model.change(self.data, "resync_native", {"id": self.room_id}, 1000)
+        self.assertEqual(changed["revision"], self.data["revision"] + 1)
+        with self.assertRaisesRegex(ValueError, "Pièce introuvable"):
+            model.change(self.data, "resync_native", {"id": "missing"}, 1000)
+        with self.assertRaisesRegex(ValueError, "resynchronisation invalide"):
+            model.change(self.data, "resync_native", {"id": self.room_id, "extra": True}, 1000)
+
+    def test_cooling_anticipation_setting_is_boolean(self):
+        changed = model.change(self.data, "settings", {"anticipation_cooling_enabled": False}, 1000)
+        self.assertFalse(changed["settings"]["anticipation_cooling_enabled"])
+        with self.assertRaisesRegex(ValueError, "oui/non"):
+            model.change(self.data, "settings", {"anticipation_cooling_enabled": "non"}, 1000)
+
     def test_schedule_change_preserves_fixed_mode_override(self):
         changed = model.change(self.data, "override", {
             "id": self.room_id, "temperature": 20, "hours": 3,

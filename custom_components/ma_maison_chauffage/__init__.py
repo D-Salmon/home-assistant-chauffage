@@ -261,6 +261,52 @@ class HeatingRuntime:
         except (KeyError, ValueError, TypeError, ZoneInfoNotFoundError):
             return None, None
 
+    def native_next_transition(self, room_id, now):
+        """Return the next effective transition from the compiled valve program."""
+        program = self.native_programs.get(room_id)
+        if not program:
+            return None, None
+        try:
+            zone_name = getattr(getattr(self.hass, "config", None), "time_zone", "UTC")
+            zone = timezone.utc if zone_name == "UTC" else ZoneInfo(zone_name)
+            local = datetime.fromtimestamp(now, zone)
+            days = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+            active = self.native_expected(room_id, now)[0]
+            candidates = []
+            for offset in range(8):
+                day = local + timedelta(days=offset)
+                key = "weekly_schedule_" + days[day.weekday()]
+                for stamp, value in (item.split("/") for item in program[key].split()):
+                    hour, minute = (int(part) for part in stamp.split(":"))
+                    event = day.replace(hour=hour, minute=minute, second=0, microsecond=0)
+                    if event.timestamp() > now:
+                        candidates.append((event.timestamp(), float(value)))
+            for event_at, value in sorted(candidates):
+                if active is None or value != active:
+                    return event_at, value
+                active = value
+        except (KeyError, ValueError, TypeError, ZoneInfoNotFoundError):
+            pass
+        return None, None
+
+    def next_planning_transition(self, room, settings, current, now):
+        """Return the next base-schedule transition that changes this room."""
+        zone_name = getattr(getattr(self.hass, "config", None), "time_zone", "UTC")
+        try:
+            zone = timezone.utc if zone_name == "UTC" else ZoneInfo(zone_name)
+        except ZoneInfoNotFoundError:
+            zone = timezone.utc
+        current_time = datetime.fromtimestamp(now, zone)
+        for event_at, profile in upcoming_blocks(getattr(self, "schedule_data", None), current_time):
+            value = room["temperatures"].get(profile)
+            if value is None:
+                custom = settings.get("temperature_sets", {}).get(profile)
+                if custom:
+                    value = custom.get("temperatures", {}).get(room["id"])
+            if value is not None and value != current:
+                return event_at, profile, value
+        return None, None, None
+
     async def start(self, _event=None):
         self.started = True
         self.reset = True
@@ -390,7 +436,8 @@ class HeatingRuntime:
         # MQTT reports and temperature samples must not rewrite a weekly program.
         source = json.dumps((settings.get("active_schedule"), self.schedule_data,
                              room["temperatures"], settings.get("temperature_sets", {}),
-                             settings.get("anticipation_enabled"), settings.get("anticipation_window_days"),
+                             settings.get("anticipation_enabled"), settings.get("anticipation_cooling_enabled"),
+                             settings.get("anticipation_window_days"),
                              datetime.fromtimestamp(now, zone).date().isoformat()),
                             sort_keys=True, default=str)
         if self.native_sources.get(room["id"]) != source:
@@ -412,9 +459,10 @@ class HeatingRuntime:
                 def lead(previous, following):
                     key = (previous, following)
                     if key not in estimates:
-                        estimates[key] = (estimate_minutes(samples, previous, following, now,
-                                                           settings["anticipation_window_days"],
-                                                           following > previous, outdoor)[0]
+                        estimates[key] = (0 if following < previous and not settings.get("anticipation_cooling_enabled", True)
+                                          else estimate_minutes(samples, previous, following, now,
+                                                                settings["anticipation_window_days"],
+                                                                following > previous, outdoor)[0]
                                           if previous != following else 0)
                     return estimates[key]
 
@@ -560,8 +608,11 @@ class HeatingRuntime:
                 self.publish()
                 return
             new_learning = deepcopy(self.learning)
+            next_native_confirmed = deepcopy(self.native_confirmed)
             try:
                 new = change(self.data, operation, call.data.get("payload", {}), time.time())
+                if operation == "resync_native":
+                    next_native_confirmed.pop(call.data["payload"]["id"], None)
                 if operation == "remove_temperature_set":
                     set_id = call.data["payload"]["id"]
                     for schedule in self.data["settings"]["schedules"]:
@@ -618,7 +669,7 @@ class HeatingRuntime:
             except (ValueError, TypeError, KeyError) as exc:
                 raise ServiceValidationError(str(exc)) from exc
             # Durable save precedes replacing the live model and sending orders.
-            await self.store.async_save({"configuration": deepcopy(new), "memory": deepcopy(self.memory), "learning": deepcopy(new_learning), "usage": deepcopy(getattr(self, "usage", {"days": {}, "reset_at": None})), "native_confirmed": deepcopy(self.native_confirmed)})
+            await self.store.async_save({"configuration": deepcopy(new), "memory": deepcopy(self.memory), "learning": deepcopy(new_learning), "usage": deepcopy(getattr(self, "usage", {"days": {}, "reset_at": None})), "native_confirmed": deepcopy(next_native_confirmed)})
             if operation in ("override", "resume"):
                 room_id = call.data.get("payload", {}).get("id")
                 previous_room = next((room for room in self.data["rooms"] if room["id"] == room_id), None)
@@ -630,6 +681,7 @@ class HeatingRuntime:
                     self.sent_setpoints[room_id] = recent
             self.data = new
             self.learning = new_learning
+            self.native_confirmed = next_native_confirmed
             if settings["active_schedule"] != previous["active_schedule"]:
                 self.schedule_data = None
                 self.schedule_data_at = 0
@@ -653,6 +705,18 @@ class HeatingRuntime:
             if operation == "retry":
                 self.native_attempts.clear()
                 self.native_errors.clear()
+            if operation == "resync_native":
+                room_id = call.data["payload"]["id"]
+                room = next(item for item in self.data["rooms"] if item["id"] == room_id)
+                topic = self.native_topic(room)
+                self.native_programs.pop(room_id, None)
+                self.native_sources.pop(room_id, None)
+                self.native_rejected.pop(room_id, None)
+                if topic and topic in self.mqtt_payloads:
+                    for key in (*("weekly_schedule_" + day for day in
+                                  ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")),
+                                "schedule_active_group"):
+                        self.mqtt_payloads[topic].pop(key, None)
             self.publish()
         if operation in ("save_room", "remove_room"):
             await self.sync_mqtt_topics()
@@ -721,7 +785,7 @@ class HeatingRuntime:
             lead, _ = estimate_minutes(samples, current, next_target, now, settings["anticipation_window_days"], True, outdoor)
             if minutes <= lead:
                 return next_target, "anticipation chauffe"
-        elif next_target < value:
+        elif next_target < value and settings.get("anticipation_cooling_enabled", True):
             lead, _ = estimate_minutes(samples, current, next_target, now, settings["anticipation_window_days"], False, outdoor)
             if minutes <= lead:
                 return next_target, "anticipation arrêt"
@@ -883,10 +947,13 @@ class HeatingRuntime:
                 except Exception:
                     _LOGGER.warning("Aperçu du planning indisponible pour %s", room["entity"], exc_info=True)
                     planning_value, planning_profile = None, "planning indisponible"
+                next_at, next_profile, next_target = self.next_planning_transition(
+                    room, s, planning_value, now)
                 native_eligible = (s["enabled"] and s.get("native_schedule_enabled") and room["mode"] == "planning"
                                    and not s["absent"] and not paused
                                    and not (room.get("override") and room["override"]["until"] > now))
                 native_synced = self.native_ready(room, s, now) if native_eligible else False
+                native_next_at, native_next_target = self.native_next_transition(room["id"], now)
                 value, profile = (None, "pause") if paused else self.desired_target(room, schedule, now)
                 native_value = self.native_expected(room["id"], now)[0] if native_synced else None
                 if (native_value is not None and room["mode"] == "planning" and not s["absent"] and not paused
@@ -974,6 +1041,8 @@ class HeatingRuntime:
                              "current_temperature": current_temp,
                              "temperature": attrs.get("temperature"), "target": value, "profile": profile,
                              "planning_target": planning_value, "planning_profile": planning_profile,
+                             "next_transition_at": next_at, "next_transition_profile": next_profile,
+                             "next_transition_target": next_target,
                              "hvac_action": heat_state, "heat_source": heat_source, "heat_inhibited": heat_inhibited,
                              "native_schedule": ("active" if use_native and state and state["state"] == "auto"
                                                  else "ready" if native_synced
@@ -981,6 +1050,8 @@ class HeatingRuntime:
                                                  else "error" if self.native_errors.get(room["id"])
                                                  else "syncing" if native_eligible else "inactive"),
                              "native_error": self.native_errors.get(room["id"]),
+                             "native_program": deepcopy(self.native_programs.get(room["id"])),
+                             "native_next_at": native_next_at, "native_next_target": native_next_target,
                              "fault": fault,
                              "anticipation_minutes": round(warm_minutes), "anticipation_cool_minutes": round(cool_minutes),
                              "learning_samples": warm_count, "learning_cool_samples": cool_count,

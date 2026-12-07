@@ -1,6 +1,7 @@
 """Unit and adapter tests. HA services/storage are simulated, not a live HA install."""
 import asyncio
 from copy import deepcopy
+from datetime import datetime, timezone
 import importlib.util
 from pathlib import Path
 import sys
@@ -162,15 +163,34 @@ def stub(name, **members):
     sys.modules[name] = module
 
 
+async def _async_false():
+    return False
+
+
+async def _async_noop():
+    return lambda: None
+
+
 stub("homeassistant")
+stub("homeassistant.components")
+stub("homeassistant.components.mqtt", async_wait_for_mqtt_client=lambda *_: _async_false())
+stub("homeassistant.components.mqtt.client", async_subscribe=lambda *_: _async_noop())
 stub("homeassistant.const", EVENT_HOMEASSISTANT_STARTED="started", EVENT_HOMEASSISTANT_STOP="stop", EVENT_STATE_CHANGED="state")
 stub("homeassistant.core", callback=lambda f: f)
 stub("homeassistant.exceptions", ServiceValidationError=ServiceValidationError)
 stub("homeassistant.helpers")
+stub("homeassistant.helpers.device_registry", async_get=lambda *_: None)
+stub("homeassistant.helpers.entity_registry", async_get=lambda *_: None)
 stub("homeassistant.helpers.dispatcher", async_dispatcher_send=lambda *a: None)
 stub("homeassistant.helpers.event", async_track_time_interval=lambda *a: lambda: None)
 stub("homeassistant.helpers.storage", Store=Store)
-stub("homeassistant.util", dt=SimpleNamespace(parse_datetime=lambda s: None))
+stub(
+    "homeassistant.util",
+    dt=SimpleNamespace(
+        now=lambda: datetime.now(timezone.utc),
+        parse_datetime=lambda s: None,
+    ),
+)
 spec = importlib.util.spec_from_file_location("dynamic_adapter", COMPONENT / "__init__.py", submodule_search_locations=[str(COMPONENT)])
 adapter = importlib.util.module_from_spec(spec)
 sys.modules["dynamic_adapter"] = adapter

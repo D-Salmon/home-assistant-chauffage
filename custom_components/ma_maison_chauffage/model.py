@@ -13,7 +13,8 @@ def initial_data():
         "enabled": False, "absent": False, "relay": "", "schedules": [], "house_name": "Ma maison",
         "active_schedule": "", "temperature_sets": {}, "confirm_seconds": 30, "stop_seconds": 30,
         "minimum_off": 180, "freshness_minutes": 120,
-        "anticipation_enabled": True, "anticipation_window_days": 14, "outdoor_sensor": "",
+        "anticipation_enabled": True, "anticipation_cooling_enabled": True,
+        "anticipation_window_days": 14, "outdoor_sensor": "",
         "native_schedule_enabled": False,
     }}
 
@@ -133,7 +134,7 @@ def change(data, operation, payload, now):
             raise ValueError("Ordre des pièces invalide. Rechargez la carte.")
         by_id = {room["id"]: room for room in rooms}
         rooms[:] = [by_id[item] for item in order]
-    elif operation in ("remove_room", "override", "resume"):
+    elif operation in ("remove_room", "override", "resume", "resync_native"):
         room = next((r for r in rooms if r["id"] == payload.get("id")), None)
         if room is None:
             raise ValueError("Pièce introuvable.")
@@ -147,11 +148,13 @@ def change(data, operation, payload, now):
                 raise ValueError("Mode de pièce inconnu.")
             room["mode"] = mode
             room["override"] = None
-        else:
+        elif operation == "override":
             if not settings["enabled"] or settings["absent"]:
                 raise ValueError("Activez le chauffage et quittez l’absence maison.")
             room["override"] = {"temperature": temperature(payload.get("temperature")),
                                 "until": now + number(payload.get("hours"), .5, 12) * 3600}
+        elif set(payload) != {"id"}:
+            raise ValueError("Demande de resynchronisation invalide.")
     elif operation == "save_profile_temperatures":
         if set(payload) != {"profile", "temperatures"} or payload["profile"] not in PROFILES:
             raise ValueError("Jeu de températures intégré invalide.")
@@ -188,7 +191,8 @@ def change(data, operation, payload, now):
         previous = deepcopy(settings)
         settings.update(payload)
         settings["house_name"] = label(settings["house_name"])
-        for key in ("enabled", "absent", "anticipation_enabled", "native_schedule_enabled"):
+        for key in ("enabled", "absent", "anticipation_enabled", "anticipation_cooling_enabled",
+                    "native_schedule_enabled"):
             if not isinstance(settings[key], bool):
                 raise ValueError("Valeur oui/non attendue.")
         entity_id(settings["relay"], "switch", optional=not settings["enabled"])

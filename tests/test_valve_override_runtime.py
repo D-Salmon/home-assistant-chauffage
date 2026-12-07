@@ -610,6 +610,18 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.assertEqual(result, (17, "anticipation arrêt"))
         self.assertFalse(estimate.call_args.args[5])
 
+    def test_planning_can_leave_cooling_anticipation_disabled(self):
+        room = self.runtime.data["rooms"][0]
+        self.runtime.data["settings"]["anticipation_cooling_enabled"] = False
+        self.runtime.schedule_data = {}
+        self.runtime.snapshot = lambda entity: {"state": "heat", "attributes": {"current_temperature": 20}} if entity == room["entity"] else None
+        with patch.object(runtime_module, "upcoming_blocks", return_value=[(1120, "eco")]), patch.object(
+            runtime_module, "estimate_minutes", return_value=(35, 2)
+        ) as estimate:
+            result = self.runtime.anticipated_target(room, self.runtime.data["settings"], 20, "confort", 1100)
+        self.assertEqual(result, (20, "confort"))
+        estimate.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

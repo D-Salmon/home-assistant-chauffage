@@ -12,6 +12,21 @@ spec.loader.exec_module(learning)
 
 
 class LearningScheduleTests(unittest.TestCase):
+    @staticmethod
+    def samples(rate_count):
+        # Ten-minute observations warming at 0.05 °C/min.
+        return [[1000 + index * 600, 16 + index * .5, True, None]
+                for index in range(rate_count + 1)]
+
+    def test_learning_confidence_progressively_replaces_default(self):
+        cases = ((2, 30), (3, 42.5), (5, 67.5), (6, 80))
+        for rate_count, expected in cases:
+            with self.subTest(rate_count=rate_count):
+                minutes, count = learning.estimate_minutes(
+                    self.samples(rate_count), 17, 21, 10000, 14, True)
+                self.assertEqual(count, rate_count)
+                self.assertAlmostEqual(minutes, expected)
+
     def test_custom_set_and_overnight_return_are_ordered(self):
         now = datetime(2026, 11, 23, 22, 0, tzinfo=timezone.utc)  # Monday
         blocks = {
