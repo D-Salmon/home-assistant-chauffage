@@ -6,7 +6,7 @@ command:
       required: true
       selector:
         select:
-          options: [settings, save_room, remove_room, override, resume, retry, resync_native]
+          options: [settings, save_room, remove_room, override, resume, retry, resync_native, reset_learning]
     revision:
       required: true
       selector:

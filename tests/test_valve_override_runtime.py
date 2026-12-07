@@ -92,6 +92,8 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.runtime.native_tasks = {}
         self.runtime.native_sources = {}
         self.runtime.native_confirmed = {}
+        self.runtime.native_sync_history = {}
+        self.runtime.native_sync_dirty = False
         self.runtime.native_limit = asyncio.Semaphore(1)
         self.runtime.usage = {"days": {}, "reset_at": None}
         self.runtime.mqtt_unsubs = {}
@@ -326,8 +328,33 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.assertTrue(self.runtime.native_ready(room, self.runtime.data["settings"], 1101))
         self.assertIsNone(self.runtime.native_attempts.get(room["id"]))
         self.assertEqual(self.runtime.native_confirmed[room["id"]]["program"], program)
+        self.assertEqual([event["status"] for event in self.runtime.native_sync_history[room["id"]]],
+                         ["attempt", "success"])
         self.assertFalse(self.runtime.native_transition_matches(room["id"], 22, 1101))
         self.assertTrue(self.runtime.same_native_day("00:00/17.0 06:30/21.0", "00:00/17 06:30/21"))
+
+    def test_timeline_health_battery_and_program_differences(self):
+        room = self.runtime.data["rooms"][0]
+        topic = "zigbee2mqtt/Vanne Valentine"
+        self.runtime.discovered_topics[room["id"]] = topic
+        self.runtime.bridge_models = {"zigbee2mqtt/bridge/devices": {"Vanne Valentine": "TRV-ZBT"}}
+        self.runtime.mqtt_payloads[topic] = {"battery": 18, "weekly_schedule_monday": "00:00/17"}
+        program = {"weekly_schedule_monday": "00:00/18", **{
+            "weekly_schedule_" + day: "00:00/17" for day in
+            ("tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")}}
+        differences = self.runtime.native_differences(room, program)
+        self.assertIn("lundi", differences)
+        self.assertIn("groupe actif", differences)
+        self.runtime.mqtt_payloads[topic] = {"battery": 18}
+        self.assertIsNone(self.runtime.native_differences(room, program))
+        self.assertEqual(self.runtime.valve_battery(room, {}), 18)
+        self.assertEqual(self.runtime.room_health(None, "ready", None, 18)[0]["severity"], "warning")
+        room["override"] = None
+        self.runtime.schedule_data = {}
+        with patch.object(runtime_module, "upcoming_blocks", return_value=[(1200, "confort"), (1400, "eco")]):
+            timeline = self.runtime.room_timeline(room, self.runtime.data["settings"], 17, "eco", 17, "eco", 1000)
+        self.assertEqual([(event["at"], event["target"]) for event in timeline],
+                         [(960, 17), (1200, 20.0), (1400, 17.0)])
 
     def test_confirmed_native_schedule_is_not_read_again(self):
         room = self.runtime.data["rooms"][0]

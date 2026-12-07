@@ -320,6 +320,27 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(restarted.data, self.runtime.data)
         self.assertTrue(restarted.reset)
 
+    async def test_learning_reset_is_durable_and_forces_native_rebuild(self):
+        self.add_entity(0)
+        await self.command("save_room", {"entity": "climate.room_0", "name": "Room"})
+        room_id = self.runtime.data["rooms"][0]["id"]
+        self.runtime.learning[room_id] = [[1000, 18.0, True, 5.0]]
+        self.runtime.native_confirmed[room_id] = {"topic": "zigbee2mqtt/Room", "program": {}}
+        self.runtime.native_programs[room_id] = {"weekly_schedule_monday": "00:00/17"}
+        self.runtime.store.fail = True
+        with self.assertRaises(OSError):
+            await self.command("reset_learning", {"id": room_id})
+        self.assertIn(room_id, self.runtime.learning)
+        self.assertIn(room_id, self.runtime.native_confirmed)
+        self.runtime.store.fail = False
+        await self.command("reset_learning", {"id": room_id})
+        self.assertNotIn(room_id, self.runtime.learning)
+        self.assertNotIn(room_id, self.runtime.native_confirmed)
+        self.assertNotIn(room_id, self.runtime.native_programs)
+        self.assertEqual(self.runtime.native_sync_history[room_id][-1]["status"], "requested")
+        self.assertNotIn(room_id, self.runtime.store.value["learning"])
+        self.assertNotIn(room_id, self.runtime.store.value["native_confirmed"])
+
     async def test_stop_and_remove_work_even_when_entity_deleted(self):
         self.add_entity(0)
         await self.command("settings", {"relay": "switch.boiler"})

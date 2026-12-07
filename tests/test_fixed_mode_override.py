@@ -116,6 +116,14 @@ class FixedModeOverrideTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "resynchronisation invalide"):
             model.change(self.data, "resync_native", {"id": self.room_id, "extra": True}, 1000)
 
+    def test_learning_reset_validates_one_existing_room(self):
+        changed = model.change(self.data, "reset_learning", {"id": self.room_id}, 1000)
+        self.assertEqual(changed["revision"], self.data["revision"] + 1)
+        with self.assertRaisesRegex(ValueError, "Pièce introuvable"):
+            model.change(self.data, "reset_learning", {"id": "missing"}, 1000)
+        with self.assertRaisesRegex(ValueError, "remise à zéro invalide"):
+            model.change(self.data, "reset_learning", {"id": self.room_id, "extra": True}, 1000)
+
     def test_cooling_anticipation_setting_is_boolean(self):
         changed = model.change(self.data, "settings", {"anticipation_cooling_enabled": False}, 1000)
         self.assertFalse(changed["settings"]["anticipation_cooling_enabled"])

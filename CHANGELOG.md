@@ -1,5 +1,14 @@
 # Historique
 
+## 4.2.0 — 7 décembre 2026
+
+- Actualise en direct le diagnostic détaillé d’une pièce lorsque son état, son anticipation ou sa synchronisation change.
+- Ajoute un journal persistant des vingt derniers envois, confirmations, demandes manuelles et erreurs de synchronisation par vanne.
+- Affiche une frise des consignes calculées pour les prochaines 24 heures.
+- Regroupe les alertes de santé des vannes : indisponibilité, dernier contact, MQTT, synchronisation et batterie faible lorsqu’elle est exposée.
+- Permet de remettre à zéro l’apprentissage d’une pièce et de reconstruire son programme natif avec l’estimation par défaut.
+- Ajoute sur les courbes d’historique un curseur vertical tactile et à la souris avec l’heure, la température mesurée et la consigne.
+
 ## 4.1.0 — 7 décembre 2026
 
 - Affiche sur chaque pièce un badge Auto, Manuel, Dérogation, Pause, Synchronisation ou Erreur.

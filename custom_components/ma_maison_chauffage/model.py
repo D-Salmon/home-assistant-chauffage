@@ -134,7 +134,7 @@ def change(data, operation, payload, now):
             raise ValueError("Ordre des pièces invalide. Rechargez la carte.")
         by_id = {room["id"]: room for room in rooms}
         rooms[:] = [by_id[item] for item in order]
-    elif operation in ("remove_room", "override", "resume", "resync_native"):
+    elif operation in ("remove_room", "override", "resume", "resync_native", "reset_learning"):
         room = next((r for r in rooms if r["id"] == payload.get("id")), None)
         if room is None:
             raise ValueError("Pièce introuvable.")
@@ -154,7 +154,9 @@ def change(data, operation, payload, now):
             room["override"] = {"temperature": temperature(payload.get("temperature")),
                                 "until": now + number(payload.get("hours"), .5, 12) * 3600}
         elif set(payload) != {"id"}:
-            raise ValueError("Demande de resynchronisation invalide.")
+            if operation == "resync_native":
+                raise ValueError("Demande de resynchronisation invalide.")
+            raise ValueError("Demande de remise à zéro invalide.")
     elif operation == "save_profile_temperatures":
         if set(payload) != {"profile", "temperatures"} or payload["profile"] not in PROFILES:
             raise ValueError("Jeu de températures intégré invalide.")

@@ -56,6 +56,9 @@ assert.match(card.shadowRoot.innerHTML,/Historique des températures/);
 assert.match(card.shadowRoot.innerHTML,/id="history-back"[^>]*><ha-icon icon="mdi:arrow-left"[^>]*><\/ha-icon><span>Pièces<\/span>/);
 assert.match(card.shadowRoot.innerHTML,/class="history-current" points="[^"]+"/);
 assert.match(card.shadowRoot.innerHTML,/class="history-target" points="[^"]+"/);
+assert.match(card.shadowRoot.innerHTML,/class="history-cursor" hidden/);
+assert.match(card.shadowRoot.innerHTML,/class="history-hit"/);
+assert.match(card.shadowRoot.innerHTML,/class="history-tooltip" hidden/);
 (async()=>{
   card.historyPeriod='7d';
   card._hass.callWS=async request=>{

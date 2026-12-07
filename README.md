@@ -1,6 +1,6 @@
 # Ma maison — Chauffage Home Assistant
 
-**Version 4.1.0 : modes de pilotage visibles, anticipation expliquée et planning natif contrôlable par vanne.**
+**Version 4.2.0 : diagnostic en direct, santé des vannes, aperçu sur 24 heures et historique interactif.**
 
 Une intégration locale conserve une seule liste de pièces pour l’affichage, les consignes et la coordination chaudière. Le nombre de vannes n’est plus fixé à huit. Interface mobile inspirée de Home + Control pour des TRV Zigbee2MQTT et un relais chaudière à contact sec.
 
@@ -20,6 +20,9 @@ Une intégration locale conserve une seule liste de pièces pour l’affichage, 
 - Anticipation de chauffe et d’arrêt selon l’inertie apprise séparément pour chaque pièce, sur 7 ou 14 jours glissants. Les données sont conservées à l’arrêt et un capteur extérieur peut affiner les comparaisons.
 - Badge Auto, Manuel, Dérogation, Pause ou Erreur sur chaque pièce, avec niveau de confiance de l’apprentissage et comparaison entre l’horaire HA et l’horaire anticipé envoyé.
 - Synchronisation du planning hebdomadaire des Sonoff TRV-ZBT compatibles, aperçu des sept jours et bouton de resynchronisation par vanne.
+- Journal des envois et confirmations MQTT, différences par journée et aperçu des consignes calculées pour les prochaines 24 heures.
+- Alertes de santé par pièce avec batterie faible lorsqu’elle est publiée par la vanne, ainsi qu’une remise à zéro indépendante de l’apprentissage.
+- Courbe d’historique interactive : déplacer la souris ou le doigt pour afficher un trait vertical, l’heure, la température mesurée et la consigne.
 - Pause par pièce avec un capteur d’ouverture, un interrupteur d’aide ou un switch : la pièce est suspendue tant que l’entité est active.
 
 Un radiateur de salle de bain reste ouvert et chauffe avec le circuit. Il ne nécessite pas d’entité de commande supplémentaire.
@@ -46,7 +49,7 @@ Le [guide d’installation détaillé](GUIDE-V3.md) couvre aussi l’installatio
 
 ## État de validation et limites
 
-Les profils, temporisations, ajouts/retraits, stockage, droits, formulaires, apprentissage progressif et compilation du planning natif sont couverts par des tests locaux. La validation finale du réseau Zigbee, des vannes et de la chaudière doit être réalisée sur l’installation Home Assistant réelle.
+Les profils, temporisations, ajouts/retraits, stockage, droits, formulaires, apprentissage progressif, journal de synchronisation, alertes, frise 24 heures, historique interactif et compilation du planning natif sont couverts par des tests locaux. La validation finale du réseau Zigbee, des vannes et de la chaudière doit être réalisée sur l’installation Home Assistant réelle.
 
 Retirer une pièce arrête sa gestion sans changer sa dernière consigne physique. Mettre la vanne sur OFF dans HA pour arrêter ce radiateur. Les associations et températures V2 doivent être reportées via l’interface ; l’import n’est pas automatique.
 
