@@ -1,5 +1,10 @@
 # Historique
 
+## 4.0.4 — 7 décembre 2026
+
+- Réduit le bandeau bleu ou rouge de l’accueil, le nom de l’installation et la zone d’état du chauffage.
+- Fiabilise le glisser-déposer des pièces à la souris comme sur écran tactile.
+
 ## 3.2.55 — 27 novembre 2026
 
 - Replie l’explication de l’entrée `External temperature` derrière le bouton d’aide « ? ».
