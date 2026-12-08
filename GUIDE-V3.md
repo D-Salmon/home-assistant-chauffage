@@ -2,14 +2,14 @@
 
 L’intégration locale **Ma maison - Chauffage** conserve une seule liste de pièces, utilisée par l’affichage, les consignes et la commande chaudière. Ajouter, renommer ou retirer une vanne ne nécessite plus de YAML, d’assistants supplémentaires ni de redémarrage HA.
 
-## Installation avec HACS — version 4.2.6
+## Installation avec HACS — version 4.2.7
 
 Prérequis : Home Assistant **2025.7 ou ultérieur**, HACS installé et configuré, compte administrateur HA. Sur Home Assistant OS, si HACS n’est pas encore présent, suivre son [installation officielle, onglet OS/Supervised](https://www.hacs.dev/docs/use/download/download/), puis sa [configuration initiale](https://www.hacs.dev/docs/use/configuration/basic/).
 
 1. [Ouvrir ce dépôt dans HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=D-Salmon&repository=home-assistant-chauffage&category=integration). Si nécessaire, renseigner l’adresse de votre Home Assistant. Autre chemin : **HACS → ⋮ → Dépôts personnalisés**, URL `https://github.com/D-Salmon/home-assistant-chauffage`, type **Intégration**, puis Ajouter.
-2. Ouvrir **Ma maison - Chauffage** dans HACS et télécharger la version **4.2.6** ou une version ultérieure. Le dépôt est ajouté comme dépôt personnalisé ; il n’est pas dans le catalogue par défaut.
+2. Ouvrir **Ma maison - Chauffage** dans HACS et télécharger la version **4.2.7** ou une version ultérieure. Le dépôt est ajouté comme dépôt personnalisé ; il n’est pas dans le catalogue par défaut.
 3. **Redémarrer Home Assistant**. Ouvrir **Paramètres → Appareils et services → Ajouter une intégration → Ma maison - Chauffage**. Une seule maison est prise en charge ; le chauffage démarre désactivé.
-4. La ressource JavaScript est ajoutée automatiquement au démarrage en mode de ressources Lovelace stockées. Vérifier si besoin dans **Paramètres → Tableaux de bord → ⋮ → Ressources** qu’une seule entrée `/ma-maison-chauffage-assets/bootstrap-v3.js?v=4.2.6` de type **Module JavaScript** est présente.
+4. La ressource JavaScript est ajoutée automatiquement au démarrage en mode de ressources Lovelace stockées. Vérifier si besoin dans **Paramètres → Tableaux de bord → ⋮ → Ressources** qu’une seule entrée `/ma-maison-chauffage-assets/bootstrap-v3.js?v=4.2.7` de type **Module JavaScript** est présente.
 5. Recharger complètement le navigateur. Modifier un tableau de bord, choisir **Ajouter une carte → Manuel**, puis saisir `type: custom:ma-maison-chauffage-card`. La carte peut aussi apparaître dans la liste après l’ajout de la ressource.
 6. Créer les assistants **Planning** souhaités dans **Paramètres → Appareils et services → Entrées → Créer une entrée → Planning** (le libellé peut être « Assistants » selon la traduction). Par exemple : Habituel et Vacances. Un programme contient une semaine complète, avec des horaires différentes en semaine et le week-end.
 7. Dans **Réglages** de la carte, choisir le relais chaudière et ces assistants Planning. Enregistrer en laissant **Chauffage autorisé** décoché.
@@ -54,7 +54,7 @@ Chaque fiche gère une vanne ; une vanne ne peut appartenir à deux pièces. Le 
 
 Dans la modification d’une pièce, **Déclencheur de pause** permet de choisir un `binary_sensor`, un `input_boolean` ou un `switch`. Quand l’entité est active (`on`), la vanne de cette pièce est immédiatement mise sur OFF, y compris si son planning natif est en mode Auto, et elle ne demande pas la chaudière. Quand elle redevient inactive, la vanne revient immédiatement au mode et au planning courants. Une entité indisponible suspend également la pièce par sécurité. Cela convient notamment à un capteur de fenêtre ou à un interrupteur maintenu ; il n’y a pas de durée temporisée.
 
-Dans **Capteurs facultatifs**, une pièce peut aussi recevoir un capteur de température en °C et l’entité `number` correspondant à **External temperature** de sa vanne. Pour une Sonoff TRV2/TRV-ZBT via Zigbee2MQTT, cette entité contient généralement `external_temperature_input` dans son identifiant. Les deux champs se configurent ensemble. Réglez aussi la source de température de la vanne sur externe dans sa fiche Home Assistant. L’intégration transmet chaque nouvelle mesure à la vanne, l’affiche comme température actuelle et l’utilise pour l’apprentissage. Si la source ou l’entrée devient indisponible, la pièce est exclue de la demande chaudière par sécurité. Sans ces champs, le capteur interne de la vanne reste utilisé.
+Dans **Capteurs facultatifs**, une pièce peut aussi recevoir un capteur de température en °C et l’entité `number` correspondant à **External temperature** de sa vanne. Pour une Sonoff TRV2/TRV-ZBT via Zigbee2MQTT, cette entité contient généralement `external_temperature_input` dans son identifiant. Les deux champs se configurent ensemble. L’intégration transmet chaque nouvelle mesure, sélectionne automatiquement `remote_temperature` sur la vanne, relit sa confirmation MQTT, l’affiche comme température actuelle et l’utilise pour l’apprentissage. Tant que la source externe n’est pas confirmée, la pièce ne peut pas demander la chaudière et une anomalie visible l’indique. Si le capteur externe est retiré, la vanne revient sur `local_temperature`.
 
 ## Les quatre profils
 

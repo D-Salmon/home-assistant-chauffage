@@ -1,5 +1,11 @@
 # Historique
 
+## 4.2.7 — 8 décembre 2026
+
+- Sélectionne automatiquement `remote_temperature` sur une vanne dès qu’un capteur externe et son entrée `external_temperature_input` sont associés à la pièce.
+- Relit la source réellement confirmée par Zigbee2MQTT, affiche son état dans le diagnostic et empêche par sécurité la demande chaudière tant que la source externe n’est pas confirmée.
+- Rétablit `local_temperature` lorsque le capteur externe est retiré de la configuration de la pièce.
+
 ## 4.2.6 — 8 décembre 2026
 
 - Désactive le bouton de resynchronisation pendant une dérogation et affiche clairement « Retour au planning nécessaire ».

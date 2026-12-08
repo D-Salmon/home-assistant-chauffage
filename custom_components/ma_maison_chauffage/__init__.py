@@ -94,6 +94,9 @@ class HeatingRuntime:
         self.tasks = {}
         self.external_temperature_tasks = {}
         self.external_temperature_errors = {}
+        self.temperature_source_tasks = {}
+        self.temperature_source_attempts = {}
+        self.temperature_source_errors = {}
         self.sent_setpoints = {}
         self.command_errors = {}
         self.retry_after = {}
@@ -514,16 +517,15 @@ class HeatingRuntime:
             raw = payload.get("running_state") if isinstance(payload, dict) else None
         except (TypeError, ValueError):
             return
-        if raw is None:
-            if isinstance(payload, dict):
-                self.mqtt_payloads[message.topic] = {**self.mqtt_payloads.get(message.topic, {}), **payload}
+        if not isinstance(payload, dict):
             return
         self.mqtt_payloads[message.topic] = {**self.mqtt_payloads.get(message.topic, {}), **payload}
-        state = self.normalize_heat_state(raw)
-        if state is None:
-            self.mqtt_states.pop(message.topic, None)
-        else:
-            self.mqtt_states[message.topic] = (state, time.time())
+        if raw is not None:
+            state = self.normalize_heat_state(raw)
+            if state is None:
+                self.mqtt_states.pop(message.topic, None)
+            else:
+                self.mqtt_states[message.topic] = (state, time.time())
         if self.started and not self.lock.locked():
             self.hass.async_create_task(self.tick())
 
@@ -712,6 +714,10 @@ class HeatingRuntime:
             for task in external_tasks.values():
                 task.cancel()
             external_tasks.clear()
+            source_tasks = getattr(self, "temperature_source_tasks", {})
+            for task in source_tasks.values():
+                task.cancel()
+            source_tasks.clear()
             for unsub in self.unsubs:
                 unsub()
             self.unsubs.clear()
@@ -742,6 +748,7 @@ class HeatingRuntime:
         user = await self.hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
         if user is None or not user.is_admin:
             raise ServiceValidationError("Un compte administrateur est requis.")
+        temperature_source_reset = None
         async with self.lock:
             if call.data.get("revision") != self.data["revision"]:
                 raise ServiceValidationError("Les réglages ont changé ailleurs. Rechargez la carte.")
@@ -826,6 +833,12 @@ class HeatingRuntime:
                             raise ValueError("Le capteur de température externe doit être exprimé en °C.")
                     if external_input and self.hass.states.get(external_input) is None:
                         raise ValueError("Entrée External temperature introuvable : " + external_input)
+                    room_id = payload.get("id")
+                    old_room = next((room for room in self.data["rooms"] if room["id"] == room_id), None)
+                    next_room = next((room for room in new["rooms"] if room["id"] == room_id), None)
+                    if (old_room and next_room and old_room.get("external_temperature_sensor")
+                            and not next_room.get("external_temperature_sensor")):
+                        temperature_source_reset = next_room["id"]
                 settings, previous = new["settings"], self.data["settings"]
                 schedule_changed = settings["active_schedule"] != previous["active_schedule"]
                 if schedule_changed:
@@ -887,6 +900,10 @@ class HeatingRuntime:
                 for task in external_tasks.values():
                     task.cancel()
                 external_tasks.clear()
+                source_tasks = getattr(self, "temperature_source_tasks", {})
+                for task in source_tasks.values():
+                    task.cancel()
+                source_tasks.clear()
             if operation == "retry" or settings["relay"] != previous["relay"]:
                 self.reset = True
             if operation == "retry":
@@ -907,6 +924,10 @@ class HeatingRuntime:
             self.publish()
         if operation in ("save_room", "remove_room"):
             await self.sync_mqtt_topics()
+        if temperature_source_reset:
+            room = next((item for item in self.data["rooms"] if item["id"] == temperature_source_reset), None)
+            if room:
+                await self.publish_temperature_source(room, "local_temperature")
         await self.tick()
 
     def snapshot(self, entity):
@@ -1044,6 +1065,78 @@ class HeatingRuntime:
         finally:
             self.publish()
 
+    def temperature_source_fault(self, room, now, external_input_ready=True):
+        """Ensure a configured external sensor is also selected by the physical valve."""
+        if not (room.get("external_temperature_sensor") and room.get("external_temperature_input")):
+            return None
+        if not external_input_ready:
+            return "Température externe en cours de transmission à la vanne"
+        if not hasattr(self, "temperature_source_tasks"):
+            self.temperature_source_tasks = {}
+            self.temperature_source_attempts = {}
+            self.temperature_source_errors = {}
+        topic = room.get("running_state_topic") or self.discovered_topics.get(room["id"])
+        if not topic:
+            return "Source externe non activée : topic Zigbee2MQTT introuvable"
+        reported = self.mqtt_payloads.get(topic, {}).get("temperature_sensor_select")
+        if reported == "remote_temperature":
+            self.temperature_source_attempts.pop(room["id"], None)
+            self.temperature_source_errors.pop(room["id"], None)
+            return None
+        previous = self.temperature_source_attempts.get(room["id"])
+        if (room["id"] not in self.temperature_source_tasks
+                and (previous is None or previous[0] != "remote_temperature" or now - previous[1] >= 60)):
+            self.queue_temperature_source(room, "remote_temperature", topic)
+        return (self.temperature_source_errors.get(room["id"])
+                or "Source externe en cours d’activation sur la vanne")
+
+    def queue_temperature_source(self, room, source, topic=None):
+        """Serialize and throttle a temperature-source change for one valve."""
+        if not hasattr(self, "temperature_source_tasks"):
+            self.temperature_source_tasks = {}
+            self.temperature_source_attempts = {}
+            self.temperature_source_errors = {}
+        tasks = self.temperature_source_tasks
+        if room["id"] in tasks:
+            return
+        self.temperature_source_attempts[room["id"]] = (source, time.time())
+        task = self.hass.async_create_task(self.publish_temperature_source(room, source, topic))
+        tasks[room["id"]] = task
+        task.add_done_callback(
+            lambda finished: tasks.pop(room["id"], None) if tasks.get(room["id"]) is finished else None)
+
+    async def publish_temperature_source(self, room, source, topic=None):
+        """Select the internal or external control sensor through Zigbee2MQTT."""
+        try:
+            async with self.limit:
+                current = next((item for item in self.data["rooms"] if item["id"] == room["id"]), None)
+                expected = ("remote_temperature" if current and current.get("external_temperature_sensor")
+                            and current.get("external_temperature_input") else "local_temperature")
+                if not self.started or current is None or source != expected:
+                    return
+                topic = topic or current.get("running_state_topic") or self.discovered_topics.get(current["id"])
+                if not topic:
+                    raise ValueError("topic Zigbee2MQTT introuvable")
+                await self.service("mqtt", "publish", {
+                    "topic": topic + "/set",
+                    "payload": json.dumps({"temperature_sensor_select": source}),
+                    "qos": 1,
+                })
+                await self.service("mqtt", "publish", {
+                    "topic": topic + "/get",
+                    "payload": json.dumps({"temperature_sensor_select": ""}),
+                    "qos": 1,
+                })
+                self.temperature_source_errors.pop(room["id"], None)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            label = "externe" if source == "remote_temperature" else "interne"
+            self.temperature_source_errors[room["id"]] = f"Activation de la source {label} impossible : {exc}"
+            _LOGGER.warning("Sélection de la source de température impossible pour %s: %s", room["entity"], exc)
+        finally:
+            self.publish()
+
     async def pause_valve(self, room):
         try:
             async with self.limit:
@@ -1170,6 +1263,7 @@ class HeatingRuntime:
                         and isinstance(value, (int, float)) and current_temp >= value + .5):
                     self.overheated_rooms[room["id"]] = value
                 heat_inhibited = room["id"] in self.overheated_rooms
+                external_input_ready = not bool(room.get("external_temperature_input"))
                 if room.get("external_temperature_input") and external_fault is None:
                     external_input = self.snapshot(room["external_temperature_input"])
                     if not external_input or external_input["state"] in ("unknown", "unavailable"):
@@ -1181,6 +1275,11 @@ class HeatingRuntime:
                             input_value = None
                         if input_value is None or abs(input_value - external_temp) >= .05:
                             self.queue_external_temperature(room, external_temp)
+                        else:
+                            external_input_ready = True
+                source_fault = self.temperature_source_fault(room, now, external_input_ready)
+                if external_fault is None and source_fault:
+                    external_fault = source_fault
                 learned = self.learning.get(room["id"], [])
                 outdoor_state = self.snapshot(s.get("outdoor_sensor", ""))
                 try:
@@ -1232,6 +1331,8 @@ class HeatingRuntime:
                                      for alert in health)
                 timeline = self.room_timeline(room, s, value, profile, planning_value, planning_profile,
                                               now, native_eligible, paused)
+                source_topic = room.get("running_state_topic") or self.discovered_topics.get(room["id"])
+                temperature_source = self.mqtt_payloads.get(source_topic, {}).get("temperature_sensor_select") if source_topic else None
                 if fault:
                     faults.append(room["name"] + " : " + fault)
                 elif s["enabled"] and not paused and heat_state == "heating" and not heat_inhibited:
@@ -1250,6 +1351,9 @@ class HeatingRuntime:
                              "native_differences": self.native_differences(room, self.native_programs.get(room["id"])),
                              "native_sync_history": deepcopy(getattr(self, "native_sync_history", {}).get(room["id"], [])),
                              "timeline": timeline, "health": health, "battery": battery,
+                             "temperature_source": temperature_source,
+                             "temperature_source_target": ("remote_temperature" if room.get("external_temperature_sensor")
+                                                           and room.get("external_temperature_input") else "local_temperature"),
                              "fault": fault,
                              "anticipation_minutes": round(warm_minutes), "anticipation_cool_minutes": round(cool_minutes),
                              "learning_samples": warm_count, "learning_cool_samples": cool_count,

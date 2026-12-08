@@ -3,6 +3,7 @@ import asyncio
 from copy import deepcopy
 from datetime import datetime, timezone
 import importlib.util
+import json
 from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
@@ -234,9 +235,11 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.runtime.started = True
 
     async def asyncTearDown(self):
-        for task in [*self.runtime.tasks.values(), *self.runtime.external_temperature_tasks.values()]:
+        for task in [*self.runtime.tasks.values(), *self.runtime.external_temperature_tasks.values(),
+                     *self.runtime.temperature_source_tasks.values()]:
             task.cancel()
-        pending = [*self.runtime.tasks.values(), *self.runtime.external_temperature_tasks.values()]
+        pending = [*self.runtime.tasks.values(), *self.runtime.external_temperature_tasks.values(),
+                   *self.runtime.temperature_source_tasks.values()]
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
 
@@ -247,7 +250,8 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.hass.entities[f"climate.room_{index}"] = SimpleNamespace(state="heat", attributes={"temperature": 19, "current_temperature": 18, "hvac_action": "heating", "min_temp": 5, "max_temp": 30})
 
     async def drain(self):
-        pending = [*self.runtime.tasks.values(), *self.runtime.external_temperature_tasks.values()]
+        pending = [*self.runtime.tasks.values(), *self.runtime.external_temperature_tasks.values(),
+                   *self.runtime.temperature_source_tasks.values()]
         if pending:
             await asyncio.wait_for(asyncio.gather(*pending), timeout=3)
         await asyncio.sleep(0)
@@ -258,20 +262,47 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
             state="18.34", attributes={"unit_of_measurement": "°C"})
         self.hass.entities["number.room_0_external_temperature_input"] = SimpleNamespace(
             state="17.0", attributes={"min": 0, "max": 99.9})
+        await self.command("settings", {"relay": "switch.boiler", "confirm_seconds": 0, "minimum_off": 0})
+        await self.command("settings", {"enabled": True})
         await self.command("save_room", {
             "entity": "climate.room_0", "name": "Bedroom", "mode": "confort",
             "external_temperature_sensor": "sensor.bedroom_temperature",
             "external_temperature_input": "number.room_0_external_temperature_input",
+            "running_state_topic": "zigbee2mqtt/Bedroom valve",
         })
         await self.drain()
         self.assertEqual(self.hass.entities["number.room_0_external_temperature_input"].state, "18.3")
         self.assertEqual(self.runtime.status["rooms"][0]["current_temperature"], 18.3)
         self.assertTrue(any(domain == "number" and action == "set_value" and data["value"] == 18.3
                             for domain, action, data in self.hass.calls))
+        self.assertFalse(any(domain == "mqtt" and action == "publish" and data["topic"].endswith("/set")
+                             for domain, action, data in self.hass.calls))
+        await self.runtime.tick()
+        await self.drain()
+        source_commands = [json.loads(data["payload"]) for domain, action, data in self.hass.calls
+                           if domain == "mqtt" and action == "publish" and data["topic"].endswith("/set")]
+        self.assertIn({"temperature_sensor_select": "remote_temperature"}, source_commands)
+        self.assertIn("Source externe en cours d’activation", self.runtime.status["faults"][0])
+        self.assertEqual(self.runtime.status["heating_count"], 0)
+        self.runtime.mqtt_payloads["zigbee2mqtt/Bedroom valve"] = {
+            "temperature_sensor_select": "remote_temperature",
+        }
         self.hass.calls.clear()
         await self.runtime.tick()
         await self.drain()
         self.assertFalse(any(domain == "number" for domain, _, _ in self.hass.calls))
+        self.assertEqual(self.runtime.status["rooms"][0]["temperature_source"], "remote_temperature")
+        self.assertFalse(any("Source externe" in fault for fault in self.runtime.status["faults"]))
+        self.assertEqual(self.runtime.status["heating_count"], 1)
+        room = self.runtime.data["rooms"][0]
+        await self.command("save_room", {
+            "id": room["id"], "entity": room["entity"], "name": room["name"], "mode": room["mode"],
+            "temperatures": room["temperatures"], "running_state_topic": room["running_state_topic"],
+            "external_temperature_sensor": "", "external_temperature_input": "",
+        })
+        local_commands = [json.loads(data["payload"]) for domain, action, data in self.hass.calls
+                          if domain == "mqtt" and action == "publish" and data["topic"].endswith("/set")]
+        self.assertIn({"temperature_sensor_select": "local_temperature"}, local_commands)
 
     async def test_add_eight_then_twenty_same_registry_controls_all(self):
         await self.command("settings", {"relay": "switch.boiler", "confirm_seconds": 0, "minimum_off": 0})

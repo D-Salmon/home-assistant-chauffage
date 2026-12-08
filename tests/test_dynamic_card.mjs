@@ -163,7 +163,7 @@ model.settings.outdoor_sensor='sensor.outdoor';hass.states=states();card.hass=ha
 q('[data-nav="settings"]').click();assert.equal(q('#native-schedule-title').textContent,'Planning dans les vannes activé');
 assert.equal(q('.outdoor-setting-value strong').textContent,'8,5 °C');
 assert.equal(q('.outdoor-setting-value small').textContent,'Extérieur');
-assert.equal(q('#card-version').textContent,'4.2.6');
+assert.equal(q('#card-version').textContent,'4.2.7');
 q('#native-schedule-enabled').checked=false;q('#native-schedule-enabled').dispatchEvent(new window.Event('change',{bubbles:true}));assert.equal(q('#native-schedule-title').textContent,'Planning dans les vannes désactivé');
 q('#native-schedule-enabled').checked=true;q('#native-schedule-enabled').dispatchEvent(new window.Event('change',{bubbles:true}));assert.equal(q('#native-schedule-title').textContent,'Planning dans les vannes activé');
 assert.equal(q('#anticipation-cooling-enabled').checked,true);q('#schedules option').selected=true;
