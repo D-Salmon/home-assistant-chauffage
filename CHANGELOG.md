@@ -1,5 +1,12 @@
 # Historique
 
+## 4.2.5 — 8 décembre 2026
+
+- Affiche dans Réglages la température extérieure et le nom du capteur lorsqu’une entité est configurée, y compris son indisponibilité éventuelle.
+- Affiche la version du fichier de carte réellement chargé afin de rendre visible un éventuel cache navigateur ancien.
+- Signale explicitement « Fenêtre ouverte » sur l’accueil pour une pièce mise en pause par son détecteur.
+- Maintient les noms de pièces sur une seule ligne et réduit l’encombrement des icônes, espacements et poignées sur smartphone.
+
 ## 4.2.4 — 8 décembre 2026
 
 - Ferme immédiatement une vanne en mode Auto lorsqu’un capteur de fenêtre ou un autre déclencheur de pause devient actif.

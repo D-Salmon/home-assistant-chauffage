@@ -32,6 +32,8 @@ class BundleTests(unittest.TestCase):
 
     def test_version_and_hacs_structure(self):
         manifest = json.loads((COMPONENT / "manifest.json").read_text(encoding="utf-8"))
+        card = (COMPONENT / "assets" / "ma-maison-chauffage-card.js").read_text(encoding="utf-8")
+        self.assertIn(f"const CARD_VERSION='{manifest['version']}'", card)
         for name in ("bootstrap.js", "bootstrap-v3.js"):
             bootstrap = (COMPONENT / "assets" / name).read_text(encoding="utf-8")
             self.assertEqual(bootstrap.count("?v=" + manifest["version"]), 2)

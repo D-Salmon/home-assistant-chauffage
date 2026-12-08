@@ -13,6 +13,7 @@ function states(){
     'switch.boiler':{entity_id:'switch.boiler',attributes:{friendly_name:'Chaudière'}},
     'schedule.week':{entity_id:'schedule.week',attributes:{friendly_name:'Semaine'}},
     'sensor.outdoor':{entity_id:'sensor.outdoor',state:'8.5',attributes:{friendly_name:'Extérieur',unit_of_measurement:'°C'}},
+    'binary_sensor.window':{entity_id:'binary_sensor.window',state:'on',attributes:{friendly_name:'Fenêtre Valentine',device_class:'window'}},
     'number.valve_0_external_temperature_input':{entity_id:'number.valve_0_external_temperature_input',state:'19',attributes:{friendly_name:'Vanne 0 External temperature'}}
   };
   for(let i=0;i<22;i++)result['climate.valve_'+i]={entity_id:'climate.valve_'+i,attributes:{friendly_name:'Vanne '+i,temperature:20}};
@@ -68,6 +69,10 @@ assert.equal(q('.control-badge').textContent.trim(),'Manuel');
 liveStatus[model.rooms[0].id]={native_schedule:'active',anticipation_minutes:45,anticipation_cool_minutes:30,learning_samples:7,learning_cool_samples:4,next_transition_at:Date.now()/1000+3600,next_transition_target:20,native_next_at:Date.now()/1000+900,native_next_target:20,native_program:{weekly_schedule_monday:'00:00/17 06:15/20'},native_differences:['mardi'],native_sync_history:[{at:Date.now()/1000-60,status:'attempt',message:'Envoi du programme, tentative 1.'},{at:Date.now()/1000,status:'success',message:'Programme confirmé.'}],timeline:[{at:Date.now()/1000,target:17,profile:'Éco',source:'native'},{at:Date.now()/1000+3600,target:20,profile:'Confort',source:'native'}],health:[{severity:'warning',message:'Batterie faible : 18 %'}],battery:18};
 hass.states=states();card.hass=hass;
 assert.equal(q('.control-badge').textContent.trim(),'Auto');
+model.rooms[0].pause_entity='binary_sensor.window';liveStatus[model.rooms[0].id].paused=true;hass.states=states();card.hass=hass;
+assert.equal(q('.control-badge').textContent.trim(),'Fenêtre ouverte');
+assert.equal(q('.room-copy small').textContent,'Fenêtre ouverte');
+model.rooms[0].pause_entity='';liveStatus[model.rooms[0].id].paused=false;hass.states=states();card.hass=hass;
 q('[data-room]').click();assert.equal(all('#mode').length,0);
 assert.equal(q('[data-nav="home"]').getAttribute('aria-pressed'),'true');
 q('[data-nav="home"]').click();assert.equal(card.view,'home');
@@ -152,7 +157,11 @@ assert.equal(card.view,'home');
 assert(!calls.some(c=>c.operation==='settings'&&c.payload.enabled===true));
 
 // Bind arbitrary schedule entities via settings, without editing YAML.
+model.settings.outdoor_sensor='sensor.outdoor';hass.states=states();card.hass=hass;
 q('[data-nav="settings"]').click();assert.equal(q('#native-schedule-title').textContent,'Planning dans les vannes activé');
+assert.equal(q('.outdoor-setting-value strong').textContent,'8,5 °C');
+assert.equal(q('.outdoor-setting-value small').textContent,'Extérieur');
+assert.equal(q('#card-version').textContent,'4.2.5');
 q('#native-schedule-enabled').checked=false;q('#native-schedule-enabled').dispatchEvent(new window.Event('change',{bubbles:true}));assert.equal(q('#native-schedule-title').textContent,'Planning dans les vannes désactivé');
 q('#native-schedule-enabled').checked=true;q('#native-schedule-enabled').dispatchEvent(new window.Event('change',{bubbles:true}));assert.equal(q('#native-schedule-title').textContent,'Planning dans les vannes activé');
 assert.equal(q('#anticipation-cooling-enabled').checked,true);q('#schedules option').selected=true;

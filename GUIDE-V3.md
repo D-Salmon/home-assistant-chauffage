@@ -2,14 +2,14 @@
 
 L’intégration locale **Ma maison - Chauffage** conserve une seule liste de pièces, utilisée par l’affichage, les consignes et la commande chaudière. Ajouter, renommer ou retirer une vanne ne nécessite plus de YAML, d’assistants supplémentaires ni de redémarrage HA.
 
-## Installation avec HACS — version 4.2.4
+## Installation avec HACS — version 4.2.5
 
 Prérequis : Home Assistant **2025.7 ou ultérieur**, HACS installé et configuré, compte administrateur HA. Sur Home Assistant OS, si HACS n’est pas encore présent, suivre son [installation officielle, onglet OS/Supervised](https://www.hacs.dev/docs/use/download/download/), puis sa [configuration initiale](https://www.hacs.dev/docs/use/configuration/basic/).
 
 1. [Ouvrir ce dépôt dans HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=D-Salmon&repository=home-assistant-chauffage&category=integration). Si nécessaire, renseigner l’adresse de votre Home Assistant. Autre chemin : **HACS → ⋮ → Dépôts personnalisés**, URL `https://github.com/D-Salmon/home-assistant-chauffage`, type **Intégration**, puis Ajouter.
-2. Ouvrir **Ma maison - Chauffage** dans HACS et télécharger la version **4.2.4** ou une version ultérieure. Le dépôt est ajouté comme dépôt personnalisé ; il n’est pas dans le catalogue par défaut.
+2. Ouvrir **Ma maison - Chauffage** dans HACS et télécharger la version **4.2.5** ou une version ultérieure. Le dépôt est ajouté comme dépôt personnalisé ; il n’est pas dans le catalogue par défaut.
 3. **Redémarrer Home Assistant**. Ouvrir **Paramètres → Appareils et services → Ajouter une intégration → Ma maison - Chauffage**. Une seule maison est prise en charge ; le chauffage démarre désactivé.
-4. La ressource JavaScript est ajoutée automatiquement au démarrage en mode de ressources Lovelace stockées. Vérifier si besoin dans **Paramètres → Tableaux de bord → ⋮ → Ressources** qu’une seule entrée `/ma-maison-chauffage-assets/bootstrap-v3.js?v=4.2.4` de type **Module JavaScript** est présente.
+4. La ressource JavaScript est ajoutée automatiquement au démarrage en mode de ressources Lovelace stockées. Vérifier si besoin dans **Paramètres → Tableaux de bord → ⋮ → Ressources** qu’une seule entrée `/ma-maison-chauffage-assets/bootstrap-v3.js?v=4.2.5` de type **Module JavaScript** est présente.
 5. Recharger complètement le navigateur. Modifier un tableau de bord, choisir **Ajouter une carte → Manuel**, puis saisir `type: custom:ma-maison-chauffage-card`. La carte peut aussi apparaître dans la liste après l’ajout de la ressource.
 6. Créer les assistants **Planning** souhaités dans **Paramètres → Appareils et services → Entrées → Créer une entrée → Planning** (le libellé peut être « Assistants » selon la traduction). Par exemple : Habituel et Vacances. Un programme contient une semaine complète, avec des horaires différentes en semaine et le week-end.
 7. Dans **Réglages** de la carte, choisir le relais chaudière et ces assistants Planning. Enregistrer en laissant **Chauffage autorisé** décoché.
@@ -48,6 +48,8 @@ Dans **Paramètres → Appareils et services → Ma maison - Chauffage → Confi
 
 L’icône de pièce pulse lorsque la vanne signale une demande de chauffe (`hvac_action: heating`). Le bandeau indique le nombre de vannes qui demandent la chaudière.
 
+Sur l’accueil, une pause provenant d’un détecteur de fenêtre actif est signalée par le badge et le texte **Fenêtre ouverte**. Les autres déclencheurs restent affichés comme une pause générique.
+
 Chaque fiche gère une vanne ; une vanne ne peut appartenir à deux pièces. Le radiateur de salle de bain toujours ouvert ne doit pas être ajouté. Le nombre de pièces n’est pas fixé dans les fichiers. Les tests du registre couvrent 0, 1, 8, 20 et 50 pièces ; le pilote est testé avec vingt vannes simulées puis leur retrait. Cela ne constitue pas une validation de capacité d’un réseau Zigbee réel.
 
 Dans la modification d’une pièce, **Déclencheur de pause** permet de choisir un `binary_sensor`, un `input_boolean` ou un `switch`. Quand l’entité est active (`on`), la vanne de cette pièce est immédiatement mise sur OFF, y compris si son planning natif est en mode Auto, et elle ne demande pas la chaudière. Quand elle redevient inactive, la vanne revient immédiatement au mode et au planning courants. Une entité indisponible suspend également la pièce par sécurité. Cela convient notamment à un capteur de fenêtre ou à un interrupteur maintenu ; il n’y a pas de durée temporisée.
@@ -83,6 +85,8 @@ Les horaires du programme actif sont communs aux pièces en mode Planning ; chac
 ### Anticipation adaptative
 
 Dans **Réglages**, activer **Anticipation adaptative** et choisir une fenêtre d’apprentissage de 7 ou 14 jours. L’option **Arrêt anticipé** peut être désactivée indépendamment. Chaque vanne apprend séparément les vitesses de montée et de baisse de température ; le profil de la prochaine plage est appliqué en avance selon l’estimation. Une transition vers un profil plus frais peut donc couper la chauffe avant l’heure lorsque l’arrêt anticipé est activé. Sans historique exploitable, l’estimation démarre avec une marge prudente de 30 minutes.
+
+Le haut de la page **Réglages** affiche la version du fichier de carte réellement chargé. Lorsqu’une entité de température extérieure est sélectionnée, sa valeur et son nom y sont également affichés ; une entité configurée mais indisponible reste visible avec l’état « Indisponible ».
 
 Une ou deux vitesses valides ne modifient pas encore cette marge. De trois à cinq mesures, l’estimation apprise est mélangée progressivement à la valeur par défaut. À partir de six mesures comparables, la médiane apprise est utilisée complètement. La fiche de la pièce affiche les durées, le niveau **En apprentissage / Partiel / Fiable**, le prochain horaire HA et l’horaire anticipé envoyé à la vanne.
 
