@@ -1,6 +1,6 @@
 # Ma maison — Chauffage Home Assistant
 
-**Version 4.2.3 : dérogations automatiques fiabilisées, diagnostic en direct et historique tactile.**
+**Version 4.2.4 : pause fenêtre fiable en mode Auto, dérogations fiabilisées et historique tactile.**
 
 Une intégration locale conserve une seule liste de pièces pour l’affichage, les consignes et la coordination chaudière. Le nombre de vannes n’est plus fixé à huit. Interface mobile inspirée de Home + Control pour des TRV Zigbee2MQTT et un relais chaudière à contact sec.
 

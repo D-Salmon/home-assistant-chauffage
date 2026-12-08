@@ -119,7 +119,10 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.assertEqual(self.runtime.usage_summary(), {"months": {"2026-10": 60, "2026-11": 150}, "reset_at": None})
 
     def test_window_open_sends_valve_off_without_waiting_for_tick(self):
-        self.runtime.data["rooms"][0]["pause_entity"] = "binary_sensor.window"
+        room = self.runtime.data["rooms"][0]
+        room["pause_entity"] = "binary_sensor.window"
+        pending = Mock()
+        self.runtime.tasks[room["id"]] = pending
         self.runtime.pause_valve = AsyncMock()
         event = SimpleNamespace(data={
             "entity_id": "binary_sensor.window",
@@ -128,9 +131,33 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         })
         self.runtime.state_changed(event)
         self.assertEqual(len(self.created), 2)
+        pending.cancel.assert_called_once_with()
+        self.assertNotIn(room["id"], self.runtime.tasks)
         complete(self.created[0])
-        self.runtime.pause_valve.assert_awaited_once_with(self.runtime.data["rooms"][0])
+        self.runtime.pause_valve.assert_awaited_once_with(room)
         complete(self.created[1])
+
+    def test_window_pause_closes_valve_in_native_auto_mode(self):
+        room = self.runtime.data["rooms"][0]
+        room["pause_entity"] = "binary_sensor.window"
+        self.runtime.limit = asyncio.Semaphore(4)
+        self.runtime.service = AsyncMock()
+        self.runtime.snapshot = lambda entity: {
+            "binary_sensor.window": {"state": "on", "attributes": {}},
+            "climate.chambre": {"state": "auto", "attributes": {"temperature": 20}},
+        }.get(entity)
+        complete(self.runtime.pause_valve(room))
+        self.runtime.service.assert_awaited_once_with(
+            "climate", "set_hvac_mode", {"entity_id": "climate.chambre", "hvac_mode": "off"})
+
+    def test_native_auto_is_not_restored_while_window_is_open(self):
+        room = self.runtime.data["rooms"][0]
+        room["pause_entity"] = "binary_sensor.window"
+        self.runtime.service = AsyncMock()
+        self.runtime.snapshot = lambda entity: (
+            {"state": "on", "attributes": {}} if entity == "binary_sensor.window" else None)
+        complete(self.runtime.enable_native_auto(room))
+        self.runtime.service.assert_not_awaited()
 
     def test_new_valve_setpoint_resets_temporary_duration_and_refreshes_card(self):
         old = SimpleNamespace(state="heat", attributes={"temperature": 20})
@@ -526,9 +553,10 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.assertFalse(self.runtime.native_ready(room, self.runtime.data["settings"], 1100))
         self.assertEqual(self.created, [])
 
-    def test_confirmed_native_program_switches_valve_to_auto(self):
+    def test_closed_window_restores_confirmed_native_program_to_auto(self):
         room = self.runtime.data["rooms"][0]
         room["override"] = None
+        room["pause_entity"] = "binary_sensor.window"
         self.runtime.data["settings"].update(native_schedule_enabled=True, anticipation_enabled=False,
                                              active_schedule="schedule.classique")
         self.runtime.schedule_data = {}
@@ -543,8 +571,9 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.runtime.persist = AsyncMock()
         self.runtime.service = AsyncMock()
         self.runtime.snapshot = lambda entity: {
-            "climate.chambre": {"state": "heat", "attributes": {"temperature": 20, "current_temperature": 19,
-                                                       "hvac_action": "heating"}},
+            "climate.chambre": {"state": "off", "attributes": {"temperature": 20, "current_temperature": 19,
+                                                       "hvac_action": "idle"}},
+            "binary_sensor.window": {"state": "off", "attributes": {}},
             "schedule.classique": {"state": "on", "attributes": {"profil": "confort"}},
             "switch.boiler": {"state": "off", "attributes": {}},
         }.get(entity)
@@ -553,6 +582,39 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         ), patch.object(runtime_module, "add_sample", return_value=([], False)):
             complete(self.runtime.control_tick())
         self.runtime.queue_native_auto.assert_called_once_with(room)
+        self.runtime.queue_setpoint.assert_not_called()
+
+    def test_open_window_queues_pause_for_confirmed_native_auto(self):
+        room = self.runtime.data["rooms"][0]
+        room["override"] = None
+        room["pause_entity"] = "binary_sensor.window"
+        self.runtime.data["settings"].update(native_schedule_enabled=True, anticipation_enabled=False,
+                                             active_schedule="schedule.classique")
+        self.runtime.schedule_data = {}
+        self.runtime.schedule_data_at = 1100
+        self.runtime.native_ready = Mock(return_value=True)
+        self.runtime.native_programs[room["id"]] = {"weekly_schedule_thursday": "00:00/20"}
+        self.runtime.hass.config = SimpleNamespace(time_zone="UTC")
+        self.runtime.queue_native_auto = Mock()
+        self.runtime.queue_setpoint = Mock()
+        self.runtime.queue_pause = Mock()
+        self.runtime.last_notice = ""
+        self.runtime.status = {}
+        self.runtime.persist = AsyncMock()
+        self.runtime.service = AsyncMock()
+        self.runtime.snapshot = lambda entity: {
+            "climate.chambre": {"state": "auto", "attributes": {"temperature": 20, "current_temperature": 19,
+                                                       "hvac_action": "idle"}},
+            "binary_sensor.window": {"state": "on", "attributes": {}},
+            "schedule.classique": {"state": "on", "attributes": {"profil": "confort"}},
+            "switch.boiler": {"state": "off", "attributes": {}},
+        }.get(entity)
+        with patch.object(runtime_module.time, "time", return_value=1100), patch.object(
+            runtime_module, "estimate_minutes", return_value=(30, 0)
+        ), patch.object(runtime_module, "add_sample", return_value=([], False)):
+            complete(self.runtime.control_tick())
+        self.runtime.queue_pause.assert_called_once_with(room)
+        self.runtime.queue_native_auto.assert_not_called()
         self.runtime.queue_setpoint.assert_not_called()
 
     def test_early_native_transition_stays_in_auto_and_requests_heat(self):

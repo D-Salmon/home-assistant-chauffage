@@ -224,6 +224,9 @@ class HeatingRuntime:
             if new_state and new_state.state == "on" and (not old_state or old_state.state != "on"):
                 for paused_room in self.data["rooms"]:
                     if paused_room.get("pause_entity") == entity:
+                        task = self.tasks.pop(paused_room["id"], None)
+                        if task:
+                            task.cancel()
                         self.hass.async_create_task(self.pause_valve(paused_room))
             old_temp = old_state.attributes.get("temperature") if old_state else None
             new_temp = new_state.attributes.get("temperature") if new_state else None
@@ -679,6 +682,8 @@ class HeatingRuntime:
 
     async def enable_native_auto(self, room):
         try:
+            if not self.started or self.room_paused(room, time.time()):
+                return
             await self.service("climate", "set_hvac_mode", {"entity_id": room["entity"], "hvac_mode": "auto"})
         except Exception as exc:
             self.native_errors[room["id"]] = "Mode Auto de la vanne impossible : " + str(exc)
@@ -1041,8 +1046,9 @@ class HeatingRuntime:
                 if not self.started or not self.room_paused(room, time.time()):
                     return
                 state = self.snapshot(room["entity"])
-                if state and state["state"] == "heat":
+                if state and state["state"] not in ("off", "unknown", "unavailable"):
                     await self.service("climate", "set_hvac_mode", {"entity_id": room["entity"], "hvac_mode": "off"})
+                self.command_errors.pop(room["id"], None)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -1208,7 +1214,7 @@ class HeatingRuntime:
                 elif value is not None and state and state["state"] not in ("unknown", "unavailable") and fault not in ("Consigne hors limites de la vanne", "Dernier contact trop ancien"):
                     if state["state"] != "heat" or attrs.get("temperature") != value or room["id"] in self.command_errors:
                         self.queue_setpoint(room, value, now)
-                elif paused and state and state["state"] == "heat":
+                elif paused and state and state["state"] not in ("off", "unknown", "unavailable"):
                     self.queue_pause(room)
                 fault = fault or self.command_errors.get(room["id"])
                 native_status = ("active" if use_native and state and state["state"] == "auto"

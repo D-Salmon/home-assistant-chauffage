@@ -1,5 +1,11 @@
 # Historique
 
+## 4.2.4 — 8 décembre 2026
+
+- Ferme immédiatement une vanne en mode Auto lorsqu’un capteur de fenêtre ou un autre déclencheur de pause devient actif.
+- Ferme également la vanne si Home Assistant démarre alors que le déclencheur est déjà actif, puis restaure le planning natif dès sa désactivation.
+- Annule les ordres de reprise en attente et revérifie le capteur avant de remettre la vanne en Auto afin d’éviter une réouverture intempestive.
+
 ## 4.2.3 — 8 décembre 2026
 
 - Ignore toutes les variations de consigne remontées par une vanne en mode Auto afin qu’un événement automatique, même retardé, ne puisse plus créer une fausse dérogation.
