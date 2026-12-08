@@ -447,7 +447,7 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.assertIsNone(room["override"])
         self.runtime.store.async_save.assert_not_awaited()
 
-    def test_physical_auto_adjustment_updates_card_immediately(self):
+    def test_auto_adjustment_never_creates_temporary_override(self):
         room = self.runtime.data["rooms"][0]
         room["override"] = None
         self.runtime.data["settings"]["native_schedule_enabled"] = True
@@ -457,7 +457,8 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.runtime.snapshot = lambda entity: {"state": "auto", "attributes": {"temperature": 22}}
         with patch.object(runtime_module.time, "time", return_value=1100):
             complete(self.runtime.adopt_valve_setpoint(room["id"], 22))
-        self.assertEqual(self.runtime.data["rooms"][0]["override"], {"temperature": 22.0, "until": 11900})
+        self.assertIsNone(self.runtime.data["rooms"][0]["override"])
+        self.runtime.store.async_save.assert_not_awaited()
 
     def test_unconfirmed_new_program_ignores_old_vacation_setpoint(self):
         room = self.runtime.data["rooms"][0]

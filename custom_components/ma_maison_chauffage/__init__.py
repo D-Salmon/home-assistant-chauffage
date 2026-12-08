@@ -246,19 +246,14 @@ class HeatingRuntime:
             room = next((r for r in self.data["rooms"] if r["id"] == room_id), None)
             if not room:
                 return
-            # The TRV-ZBT can keep Auto while its dial temporarily changes the
-            # setpoint. Ignore only a setpoint that belongs to a nearby scheduled
-            # transition; a different value is a real physical override.
+            # An Auto valve changes its reported setpoint for scheduled
+            # transitions, program updates and delayed acknowledgements. Those
+            # reports cannot be distinguished reliably from a dial adjustment,
+            # so only an explicit HA command may create an override in Auto.
             if self.data["settings"].get("native_schedule_enabled"):
                 state = self.snapshot(room["entity"])
                 if state and state["state"] == "auto":
-                    program = self.native_programs.get(room_id)
-                    confirmed = self.native_confirmed.get(room_id)
-                    # During a plan change the valve can still report the old low
-                    # setpoint. It is a schedule echo, not a physical dial action.
-                    if (not program or not confirmed or confirmed.get("program") != program
-                            or self.native_transition_matches(room_id, value, now)):
-                        return
+                    return
             recent = [(sent, at) for sent, at in self.sent_setpoints.get(room_id, []) if now - at < 120]
             self.sent_setpoints[room_id] = recent
             numeric = valve_override_temperature(room, self.data["settings"], value, {sent for sent, _ in recent}, now)

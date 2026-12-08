@@ -1,5 +1,10 @@
 # Historique
 
+## 4.2.3 — 8 décembre 2026
+
+- Ignore toutes les variations de consigne remontées par une vanne en mode Auto afin qu’un événement automatique, même retardé, ne puisse plus créer une fausse dérogation.
+- Réserve la création d’une dérogation en mode Auto aux demandes explicites effectuées depuis la carte Home Assistant.
+
 ## 4.2.2 — 7 décembre 2026
 
 - Empêche une ancienne consigne automatique du planning précédent d’être interprétée comme une dérogation pendant la synchronisation du nouveau planning.
