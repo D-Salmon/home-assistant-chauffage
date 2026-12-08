@@ -1,5 +1,10 @@
 # Historique
 
+## 4.2.6 — 8 décembre 2026
+
+- Désactive le bouton de resynchronisation pendant une dérogation et affiche clairement « Retour au planning nécessaire ».
+- Refuse également côté intégration toute demande de resynchronisation native tant qu’une dérogation est active, afin d’éviter une commande sans effet.
+
 ## 4.2.5 — 8 décembre 2026
 
 - Affiche dans Réglages la température extérieure et le nom du capteur lorsqu’une entité est configurée, y compris son indisponibilité éventuelle.

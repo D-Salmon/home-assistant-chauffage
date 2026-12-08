@@ -121,6 +121,8 @@ hass.states=states();hass.states['climate.valve_0'].attributes.temperature=21;ca
 assert.match(q('.valve-feedback').textContent,/Les valeurs correspondent dans Home Assistant/);
 assert.equal(q('.room-detail .override-until').textContent.includes('Consigne active jusqu’au'),true);
 assert.equal(q('#resume').textContent,'Retour au planning');
+assert.equal(q('[data-resync]').disabled,true);
+assert.match(q('#resync-override-warning').textContent,/Retour au planning nécessaire/);
 assert.equal(all('#room-form').length,0);
 q('#resume').click();await settle();assert.equal(calls.at(-1).operation,'resume');assert.equal(model.rooms[0].override,null);
 assert.equal(model.rooms[0].mode,'planning');
@@ -161,7 +163,7 @@ model.settings.outdoor_sensor='sensor.outdoor';hass.states=states();card.hass=ha
 q('[data-nav="settings"]').click();assert.equal(q('#native-schedule-title').textContent,'Planning dans les vannes activé');
 assert.equal(q('.outdoor-setting-value strong').textContent,'8,5 °C');
 assert.equal(q('.outdoor-setting-value small').textContent,'Extérieur');
-assert.equal(q('#card-version').textContent,'4.2.5');
+assert.equal(q('#card-version').textContent,'4.2.6');
 q('#native-schedule-enabled').checked=false;q('#native-schedule-enabled').dispatchEvent(new window.Event('change',{bubbles:true}));assert.equal(q('#native-schedule-title').textContent,'Planning dans les vannes désactivé');
 q('#native-schedule-enabled').checked=true;q('#native-schedule-enabled').dispatchEvent(new window.Event('change',{bubbles:true}));assert.equal(q('#native-schedule-title').textContent,'Planning dans les vannes activé');
 assert.equal(q('#anticipation-cooling-enabled').checked,true);q('#schedules option').selected=true;

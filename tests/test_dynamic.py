@@ -341,6 +341,20 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(room_id, self.runtime.store.value["learning"])
         self.assertNotIn(room_id, self.runtime.store.value["native_confirmed"])
 
+    async def test_native_resync_requires_return_to_planning(self):
+        self.add_entity(0)
+        await self.command("save_room", {"entity": "climate.room_0", "name": "Room"})
+        await self.command("settings", {"relay": "switch.boiler"})
+        await self.command("settings", {"enabled": True})
+        room_id = self.runtime.data["rooms"][0]["id"]
+        await self.command("override", {"id": room_id, "temperature": 22, "hours": 3})
+        with self.assertRaisesRegex(ServiceValidationError, "Retour au planning nécessaire"):
+            await self.command("resync_native", {"id": room_id})
+        self.assertNotIn(room_id, self.runtime.native_sync_history)
+        await self.command("resume", {"id": room_id, "mode": "planning"})
+        await self.command("resync_native", {"id": room_id})
+        self.assertEqual(self.runtime.native_sync_history[room_id][-1]["status"], "requested")
+
     async def test_schedule_change_invalidates_old_native_program_and_override(self):
         self.add_entity(0)
         self.hass.entities["schedule.vacances"] = SimpleNamespace(state="off", attributes={})

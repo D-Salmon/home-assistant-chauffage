@@ -765,7 +765,11 @@ class HeatingRuntime:
                 command_now = time.time()
                 new = change(self.data, operation, call.data.get("payload", {}), command_now)
                 if operation == "resync_native":
-                    next_native_confirmed.pop(call.data["payload"]["id"], None)
+                    room_id = call.data["payload"]["id"]
+                    room = next(item for item in self.data["rooms"] if item["id"] == room_id)
+                    if room.get("override") and room["override"]["until"] > command_now:
+                        raise ValueError("La dérogation bloque la resynchronisation. Retour au planning nécessaire.")
+                    next_native_confirmed.pop(room_id, None)
                 if operation == "reset_learning":
                     room_id = call.data["payload"]["id"]
                     new_learning.pop(room_id, None)

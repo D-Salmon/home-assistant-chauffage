@@ -1,4 +1,4 @@
-# Planning des vannes — v4.2.5
+# Planning des vannes — v4.2.6
 
 Dans **Réglages → Planning des vannes**, activez la synchronisation. La carte convertit le planning Home Assistant choisi en sept programmes propres à chaque pièce. Elle les envoie uniquement aux vannes Zigbee2MQTT identifiées comme SONOFF TRV-ZBT, puis attend que les sept journées et le groupe actif soient relus avant de placer la vanne en mode `auto`.
 
