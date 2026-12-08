@@ -1,2 +1,2 @@
-import "./chauffage-planning-card.js?v=4.2.7";
-import "./ma-maison-chauffage-card.js?v=4.2.7";
+import "./chauffage-planning-card.js?v=4.2.8";
+import "./ma-maison-chauffage-card.js?v=4.2.8";

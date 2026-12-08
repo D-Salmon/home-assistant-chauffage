@@ -1,6 +1,6 @@
 # Ma maison — Chauffage Home Assistant
 
-**Version 4.2.7 : sélection automatique et contrôlée de la sonde externe des vannes.**
+**Version 4.2.8 : anticipation thermique affinée selon la météo, la récence et l’inertie résiduelle.**
 
 Une intégration locale conserve une seule liste de pièces pour l’affichage, les consignes et la coordination chaudière. Le nombre de vannes n’est plus fixé à huit. Interface mobile inspirée de Home + Control pour des TRV Zigbee2MQTT et un relais chaudière à contact sec.
 
@@ -17,7 +17,7 @@ Une intégration locale conserve une seule liste de pièces pour l’affichage, 
 - Éditeur graphique des plages : choix du jour, début, fin, profil, copie vers d’autres jours, validation avant enregistrement.
 - Bouton **Absent** pour toute la maison, avec la température Absent de chaque pièce.
 - Coordination chaudière : une demande valide suffit ; temporisations, contrôle périodique, exclusions des vannes indisponibles et notifications.
-- Anticipation de chauffe et d’arrêt selon l’inertie apprise séparément pour chaque pièce, sur 7 ou 14 jours glissants. Les données sont conservées à l’arrêt et un capteur extérieur peut affiner les comparaisons.
+- Anticipation de chauffe et d’arrêt apprise séparément pour chaque pièce, sur 7 ou 14 jours glissants. Les observations sont pondérées selon leur récence, la météo, l’écart intérieur/extérieur et la transition de consigne ; l’arrêt apprend aussi la chaleur résiduelle après fermeture.
 - Badge Auto, Manuel, Dérogation, Pause ou Erreur sur chaque pièce, avec niveau de confiance de l’apprentissage et comparaison entre l’horaire HA et l’horaire anticipé envoyé.
 - Synchronisation du planning hebdomadaire des Sonoff TRV-ZBT compatibles, aperçu des sept jours et bouton de resynchronisation par vanne.
 - Journal des envois et confirmations MQTT, différences par journée et aperçu des consignes calculées pour les prochaines 24 heures.
@@ -59,7 +59,7 @@ Pour une température externe Sonoff via Zigbee2MQTT, activez l’entité `exter
 
 HA doit fonctionner pour envoyer les ordres. Ce projet ne fournit pas d’arrêt autonome du relais en cas de panne de HA, du réseau Zigbee ou de Zigbee2MQTT. Les détails des temporisations, des défauts et des essais matériels sont dans le guide.
 
-L’anticipation de cette intégration apprend les variations de température observées par chaque pièce ; elle ne reproduit pas l’apprentissage propriétaire Netatmo. Le projet n’est affilié ni à Legrand, ni à Netatmo, ni à Sonoff.
+L’anticipation de cette intégration apprend les variations de température observées par chaque pièce. Elle privilégie les observations récentes réalisées dans des conditions thermiques proches et, après au moins trois arrêts, ajoute le délai et le dépassement de température dus à la chaleur résiduelle. Elle ne reproduit pas l’apprentissage propriétaire Netatmo. Le projet n’est affilié ni à Legrand, ni à Netatmo, ni à Sonoff.
 
 ## Développement et tests
 

@@ -1,5 +1,11 @@
 # Historique
 
+## 4.2.8 — 8 décembre 2026
+
+- Pondère les vitesses de chauffe et de refroidissement selon la récence, la proximité de la température extérieure, la température intérieure de départ et l’écart de consigne.
+- Mémorise la consigne active dans les nouveaux échantillons tout en conservant la compatibilité avec l’historique existant.
+- Apprend, après trois arrêts observés, le délai et le dépassement de température causés par la chaleur résiduelle du radiateur afin d’affiner l’anticipation d’arrêt.
+
 ## 4.2.7 — 8 décembre 2026
 
 - Sélectionne automatiquement `remote_temperature` sur une vanne dès qu’un capteur externe et son entrée `external_temperature_input` sont associés à la pièce.

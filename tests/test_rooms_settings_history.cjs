@@ -49,7 +49,7 @@ card.view='settings';card.render();
 assert.match(card.shadowRoot.innerHTML,/Plannings et météo/);
 assert.match(card.shadowRoot.innerHTML,/class="settings-overview-card outdoor-setting-value"/);
 assert.match(card.shadowRoot.innerHTML,/Température extérieure<strong>8 °C/);
-assert.match(card.shadowRoot.innerHTML,/id="card-version">4\.2\.7/);
+assert.match(card.shadowRoot.innerHTML,/id="card-version">4\.2\.8/);
 assert.match(card.shadowRoot.innerHTML,/\.rooms-panel \.room-copy strong\{white-space:nowrap;overflow:hidden;text-overflow:ellipsis\}/);
 assert.match(card.shadowRoot.innerHTML,/Délais de pilotage/);
 assert.match(card.shadowRoot.innerHTML,/value="14" selected>14 jours/);

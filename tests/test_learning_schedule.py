@@ -27,6 +27,42 @@ class LearningScheduleTests(unittest.TestCase):
                 self.assertEqual(count, rate_count)
                 self.assertAlmostEqual(minutes, expected)
 
+    def test_weather_similarity_continuously_weights_observations(self):
+        cold = [[1000 + index * 600, 16 + index * .2, True, 0, 20]
+                for index in range(4)]
+        mild = [[10000 + index * 600, 16 + index * .8, True, 15, 20]
+                for index in range(4)]
+        samples = cold + mild
+        cold_minutes, cold_count = learning.estimate_minutes(
+            samples, 17, 21, 12000, 14, True, outdoor=0)
+        mild_minutes, mild_count = learning.estimate_minutes(
+            samples, 17, 21, 12000, 14, True, outdoor=15)
+        self.assertEqual((cold_count, mild_count), (6, 6))
+        self.assertEqual(cold_minutes, 180)
+        self.assertAlmostEqual(mild_minutes, 50)
+
+    def test_cooling_adds_learned_residual_heat_after_three_stops(self):
+        samples = []
+        for start in (1000, 10000, 19000):
+            samples.extend([
+                [start, 19.5, True, 5, 21],
+                [start + 600, 20.0, False, 5, 18],
+                [start + 1200, 20.3, False, 5, 18],
+                [start + 1800, 20.0, False, 5, 18],
+                [start + 2400, 19.7, False, 5, 18],
+            ])
+        minutes, count = learning.estimate_minutes(
+            samples, 20, 18, 22000, 14, False, outdoor=5)
+        self.assertEqual(count, 6)
+        self.assertAlmostEqual(minutes, 10 + 2.3 / .03)
+
+    def test_new_samples_remember_active_target_and_keep_old_samples(self):
+        samples, changed = learning.add_sample(
+            [[1000, 18.0, True, 4.0]], 1400, 18.2, True, 14, outdoor=4.5, target=21)
+        self.assertTrue(changed)
+        self.assertEqual(samples[0], [1000, 18.0, True, 4.0])
+        self.assertEqual(samples[-1], [1400, 18.2, True, 4.5, 21.0])
+
     def test_custom_set_and_overnight_return_are_ordered(self):
         now = datetime(2026, 11, 23, 22, 0, tzinfo=timezone.utc)  # Monday
         blocks = {

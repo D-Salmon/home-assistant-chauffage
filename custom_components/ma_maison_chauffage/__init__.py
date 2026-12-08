@@ -1306,7 +1306,8 @@ class HeatingRuntime:
                         fault = "Dernier contact trop ancien"
                 if (s["enabled"] and heat_state in ("heating", "idle") and fault is None
                         and isinstance(current_temp, (int, float))):
-                    samples, changed = add_sample(learned, now, current_temp, heat_state == "heating", s["anticipation_window_days"], outdoor_temp)
+                    samples, changed = add_sample(learned, now, current_temp, heat_state == "heating",
+                                                  s["anticipation_window_days"], outdoor_temp, value)
                     if changed or samples != learned:
                         self.learning[room["id"]] = samples
                         learning_changed = True
