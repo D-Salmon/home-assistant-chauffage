@@ -73,6 +73,9 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         }, 1000)
         self.runtime.lock = ImmediateLock()
         self.runtime.started = True
+        self.runtime.dial_pending = {}
+        self.runtime.previous_targets = {}
+        self.runtime.status = {"rooms": [{"id": self.room_id, "target": 20}]}
         self.runtime.sent_setpoints = {self.room_id: [(20, 1000)]}
         self.runtime.tasks = {}
         self.runtime.retry_after = {}
@@ -103,6 +106,9 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.runtime.store = SimpleNamespace(async_save=AsyncMock())
         self.runtime.publish = Mock()
         self.runtime.tick = AsyncMock()
+        sleeper = patch.object(runtime_module.asyncio, "sleep", new_callable=AsyncMock)
+        sleeper.start()
+        self.addCleanup(sleeper.stop)
         self.created = []
         self.runtime.hass = SimpleNamespace(async_create_task=self._create_task)
 
@@ -164,6 +170,7 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         new = SimpleNamespace(state="heat", attributes={"temperature": 22})
         event = SimpleNamespace(data={"entity_id": "climate.chambre", "old_state": old, "new_state": new})
         with patch.object(runtime_module.time, "time", return_value=1100):
+            self.runtime.snapshot = lambda entity: {"state": new.state, "attributes": new.attributes}
             self.runtime.state_changed(event)
             for coroutine in self.created:
                 complete(coroutine)
@@ -179,6 +186,7 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         new = SimpleNamespace(state="heat", attributes={"temperature": 11.5})
         event = SimpleNamespace(data={"entity_id": "climate.chambre", "old_state": old, "new_state": new})
         with patch.object(runtime_module.time, "time", return_value=1100):
+            self.runtime.snapshot = lambda entity: {"state": new.state, "attributes": new.attributes}
             self.runtime.state_changed(event)
             for coroutine in self.created:
                 complete(coroutine)
@@ -191,6 +199,7 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         new = SimpleNamespace(state="heat", attributes={"temperature": 20})
         event = SimpleNamespace(data={"entity_id": "climate.chambre", "old_state": old, "new_state": new})
         with patch.object(runtime_module.time, "time", return_value=1100):
+            self.runtime.snapshot = lambda entity: {"state": new.state, "attributes": new.attributes}
             self.runtime.state_changed(event)
             for coroutine in self.created:
                 complete(coroutine)
@@ -199,6 +208,7 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.runtime.tick.assert_awaited_once()
 
     def test_return_to_planning_ignores_late_old_setpoint(self):
+        self.runtime.snapshot = lambda entity: {"state": "heat", "attributes": {"temperature": 20}}
         self.runtime.sent_setpoints[self.room_id] = []
         self.runtime.hass.auth = SimpleNamespace(async_get_user=AsyncMock(return_value=SimpleNamespace(is_admin=True)))
         call = SimpleNamespace(context=SimpleNamespace(user_id="admin"), data={
@@ -463,6 +473,68 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
 
         asyncio.run(check())
 
+    def test_late_echo_and_anticipation(self):
+        r = self.runtime
+        r.data["rooms"][0]["override"] = None
+        row = r.status["rooms"][0]
+        row.update(target=18, planning_target=21, profile="anticipation arrêt")
+        r.sent_setpoints[self.room_id] = [(18, 1000)]
+        for value in (18, 21, 22):
+            r.snapshot = lambda entity: {"state": "heat", "attributes": {"temperature": value}}
+            with patch.object(runtime_module.time, "time", return_value=1121):
+                complete(r.adopt_valve_setpoint(self.room_id, value))
+            if value != 22:
+                r.store.async_save.assert_not_awaited()
+        self.assertEqual(r.data["rooms"][0]["override"], {"temperature": 22, "until": 11921})
+
+    def test_last_notch_wins(self):
+        r = self.runtime
+        new = None
+        for before, after in ((20, 21), (21, 22)):
+            old = SimpleNamespace(state="heat", attributes={"temperature": before})
+            new = SimpleNamespace(state="heat", attributes={"temperature": after})
+            r.state_changed(SimpleNamespace(data={"entity_id": "climate.chambre", "old_state": old, "new_state": new}))
+        r.snapshot = lambda entity: {"state": new.state, "attributes": new.attributes}
+        for task in self.created:
+            complete(task)
+        r.store.async_save.assert_awaited_once()
+        self.assertEqual(r.data["rooms"][0]["override"]["temperature"], 22)
+        self.assertFalse(r.dial_pending)
+
+    def test_imminent_transition(self):
+        r = self.runtime
+        r.status["rooms"][0].update(next_transition_at=1110, next_transition_target=18)
+        r.snapshot = lambda entity: {"state": "heat", "attributes": {"temperature": 18}}
+        with patch.object(runtime_module.time, "time", return_value=1100):
+            complete(r.adopt_valve_setpoint(self.room_id, 18))
+        r.store.async_save.assert_not_awaited()
+
+    def test_confirmed_auto_dial(self):
+        r = self.runtime
+        r.data["rooms"][0]["override"] = None
+        r.data["settings"]["native_schedule_enabled"] = True
+        r.status["rooms"][0].update(target=18, native_schedule="active")
+        program = {"weekly_schedule_thursday": "00:00/21 00:17/18"}
+        r.native_programs[self.room_id] = program
+        r.native_confirmed[self.room_id] = {"topic": "zigbee2mqtt/trv", "program": program}
+        for value in (21, 22):
+            r.snapshot = lambda entity: {"state": "auto", "attributes": {"temperature": value}}
+            with patch.object(runtime_module.time, "time", return_value=1100):
+                complete(r.adopt_valve_setpoint(self.room_id, value))
+            if value == 21:
+                r.store.async_save.assert_not_awaited()
+        self.assertEqual(r.data["rooms"][0]["override"]["temperature"], 22)
+
+    def test_stale_and_recent_reports(self):
+        r = self.runtime
+        r.status["rooms"][0]["target"] = 18
+        r.previous_targets[self.room_id] = (21, 1000)
+        r.snapshot = lambda entity: {"state": "heat", "attributes": {"temperature": 21}}
+        with patch.object(runtime_module.time, "time", return_value=1121):
+            complete(r.adopt_valve_setpoint(self.room_id, 21))
+            complete(r.adopt_valve_setpoint(self.room_id, 22))
+        r.store.async_save.assert_not_awaited()
+
     def test_auto_setpoint_report_does_not_create_temporary_override(self):
         room = self.runtime.data["rooms"][0]
         room["override"] = None
@@ -474,7 +546,7 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.assertIsNone(room["override"])
         self.runtime.store.async_save.assert_not_awaited()
 
-    def test_auto_adjustment_never_creates_temporary_override(self):
+    def test_auto_adjustment_without_active_sync_is_ignored(self):
         room = self.runtime.data["rooms"][0]
         room["override"] = None
         self.runtime.data["settings"]["native_schedule_enabled"] = True

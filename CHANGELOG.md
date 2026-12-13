@@ -1,5 +1,10 @@
 # Historique
 
+## 4.2.9 — 13 décembre 2026
+
+- Filtre les retours de consigne et les transitions anticipées avant de créer une dérogation.
+- Conserve le réglage à la molette, y compris avec un planning natif confirmé. Une nouvelle consigne stable pendant cinq secondes sur la vanne peut créer une dérogation de trois heures. En Auto, le programme natif doit être actif et confirmé. La provenance du changement est déduite des valeurs reçues. Une valeur identique à une consigne automatique récente peut être ignorée. Dans ce cas, utilisez la fiche de la pièce.
+
 ## 4.2.8 — 8 décembre 2026
 
 - Pondère les vitesses de chauffe et de refroidissement selon la récence, la proximité de la température extérieure, la température intérieure de départ et l’écart de consigne.

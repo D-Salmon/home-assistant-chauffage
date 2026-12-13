@@ -1,7 +1,7 @@
 /* Dynamic Ma maison card. One persisted room registry for UI and heating. */
 (() => {
   const DOMAIN='ma_maison_chauffage';
-  const CARD_VERSION='4.2.8';
+  const CARD_VERSION='4.2.9';
   const PROFILES={confort:'Confort',eco:'Éco',nuit:'Nuit',absent:'Absent'};
   const STATE_LABELS={planning:'Planning',manuel:'Manuel',...PROFILES};
   const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

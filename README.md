@@ -1,6 +1,6 @@
 # Ma maison — Chauffage Home Assistant
 
-**Version 4.2.8 : anticipation thermique affinée selon la météo, la récence et l’inertie résiduelle.**
+**Version 4.2.9 · Dérogations à la vanne et filtrage des retours automatiques**
 
 Une intégration locale conserve une seule liste de pièces pour l’affichage, les consignes et la coordination chaudière. Le nombre de vannes n’est plus fixé à huit. Interface mobile inspirée de Home + Control pour des TRV Zigbee2MQTT et un relais chaudière à contact sec.
 
@@ -53,7 +53,7 @@ Les profils, temporisations, ajouts/retraits, stockage, droits, formulaires, app
 
 Retirer une pièce arrête sa gestion sans changer sa dernière consigne physique. Mettre la vanne sur OFF dans HA pour arrêter ce radiateur. Les associations et températures V2 doivent être reportées via l’interface ; l’import n’est pas automatique.
 
-Les horaires sont communs aux pièces en mode Planning ; les températures sont propres à chaque pièce. Les profils permanents restent prioritaires. Les modifications physiques directement sur une TRV ne créent pas de dérogation dans ce pilote.
+Les horaires sont communs aux pièces en mode Planning ; les températures sont propres à chaque pièce. Les profils permanents restent prioritaires. Une nouvelle consigne stable pendant cinq secondes sur la vanne peut créer une dérogation de trois heures. En Auto, le programme natif doit être actif et confirmé. La provenance du changement est déduite des valeurs reçues. Une valeur identique à une consigne automatique récente peut être ignorée. Dans ce cas, utilisez la fiche de la pièce.
 
 Pour une température externe Sonoff via Zigbee2MQTT, activez l’entité `external_temperature_input` et sélectionnez-la avec le capteur de la pièce. L’intégration transmet la mesure, sélectionne automatiquement `remote_temperature` sur la vanne et contrôle sa confirmation MQTT ; aucune automation séparée n’est nécessaire. Si le capteur externe est retiré de la pièce, la vanne revient sur `local_temperature`. Voir la [fiche Zigbee2MQTT de la TRV-ZBT](https://www.zigbee2mqtt.io/devices/TRV-ZBT.html).
 

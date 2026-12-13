@@ -98,6 +98,8 @@ class HeatingRuntime:
         self.temperature_source_attempts = {}
         self.temperature_source_errors = {}
         self.sent_setpoints = {}
+        self.dial_pending = {}
+        self.previous_targets = {}
         self.command_errors = {}
         self.retry_after = {}
         self.limit = asyncio.Semaphore(4)
@@ -235,32 +237,70 @@ class HeatingRuntime:
             new_temp = new_state.attributes.get("temperature") if new_state else None
             room = next((r for r in self.data["rooms"] if r["entity"] == entity), None)
             if (room and old_temp is not None and new_temp is not None and old_temp != new_temp
-                    and new_state.state not in ("unknown", "unavailable")):
-                self.hass.async_create_task(self.valve_setpoint_changed(room["id"], new_temp))
+                    and old_state.state == new_state.state and new_state.state in ("heat", "auto")
+                    and s["enabled"] and not s["absent"]):
+                token = object()
+                self.dial_pending[room["id"]] = token
+                self.hass.async_create_task(self.valve_setpoint_changed(
+                    room["id"], new_temp, new_state.state, self.data["revision"], token))
                 return
             if not self.lock.locked():
                 self.hass.async_create_task(self.tick())
 
-    async def valve_setpoint_changed(self, room_id, value):
-        await self.adopt_valve_setpoint(room_id, value)
-        await self.tick()
+    async def valve_setpoint_changed(self, room_id, value, mode, revision, token):
+        # Wait for the last notch of the dial and for transient Zigbee echoes.
+        try:
+            await asyncio.sleep(5)
+            if self.dial_pending.get(room_id) is not token or not self.started:
+                return
+            await self.adopt_valve_setpoint(room_id, value, mode, revision, token)
+        finally:
+            if self.dial_pending.get(room_id) is token:
+                self.dial_pending.pop(room_id)
+        if self.started:
+            await self.tick()
 
-    async def adopt_valve_setpoint(self, room_id, value):
+    async def adopt_valve_setpoint(self, room_id, value, mode=None, revision=None, token=None):
         """Turn a physical valve adjustment into a fresh three-hour override."""
         async with self.lock:
             now = time.time()
             room = next((r for r in self.data["rooms"] if r["id"] == room_id), None)
             if not room:
                 return
-            # An Auto valve changes its reported setpoint for scheduled
-            # transitions, program updates and delayed acknowledgements. Those
-            # reports cannot be distinguished reliably from a dial adjustment,
-            # so only an explicit HA command may create an override in Auto.
-            if self.data["settings"].get("native_schedule_enabled"):
-                state = self.snapshot(room["entity"])
-                if state and state["state"] == "auto":
+            if not self.started or self.room_paused(room, now):
+                return
+            if token is not None and (self.dial_pending.get(room_id) is not token
+                                      or revision != self.data["revision"]):
+                return
+            state = self.snapshot(room["entity"])
+            if (not state or state["state"] not in ("heat", "auto")
+                    or (mode and state["state"] != mode)
+                    or state["attributes"].get("temperature") != value):
+                return
+            row = next((r for r in self.status.get("rooms", []) if r["id"] == room_id), None)
+            if not row or row.get("target") is None or value == row["target"]:
+                return
+            if any(isinstance(row.get(k), (int, float)) and 0 <= row[k] - now <= 120 and row.get(v) == value
+                   for k, v in (("next_transition_at", "next_transition_target"),
+                                ("native_next_at", "native_next_target"))):
+                return
+            if row.get("profile") in ("anticipation arrêt", "anticipation chauffe") and value == row.get("planning_target"):
+                return
+            previous, changed_at = self.previous_targets.get(room_id, (None, 0))
+            if value == previous and now - changed_at < 600:
+                return
+            if state["state"] == "auto":
+                program = self.native_programs.get(room_id)
+                confirmed = self.native_confirmed.get(room_id) or {}
+                if (not self.data["settings"].get("native_schedule_enabled")
+                        or row.get("native_schedule") != "active"
+                        or not program or confirmed.get("program") != program
+                        or room_id in self.native_tasks or self.native_expected(room_id, now)[0] is None
+                        or self.native_transition_matches(room_id, value, now)):
                     return
-            recent = [(sent, at) for sent, at in self.sent_setpoints.get(room_id, []) if now - at < 120]
+            elif row.get("native_schedule") == "active":
+                return
+            recent = [(sent, at) for sent, at in self.sent_setpoints.get(room_id, []) if now - at < 600]
             self.sent_setpoints[room_id] = recent
             numeric = valve_override_temperature(room, self.data["settings"], value, {sent for sent, _ in recent}, now)
             if numeric is None:
@@ -869,7 +909,7 @@ class HeatingRuntime:
                 next_room = next((room for room in new["rooms"] if room["id"] == room_id), None)
                 expected = (next_room or {}).get("override") if operation == "override" else (previous_room or {}).get("override")
                 if expected:
-                    recent = [(sent, at) for sent, at in self.sent_setpoints.get(room_id, []) if time.time() - at < 120]
+                    recent = [(sent, at) for sent, at in self.sent_setpoints.get(room_id, []) if time.time() - at < 600]
                     recent.append((expected["temperature"], time.time()))
                     self.sent_setpoints[room_id] = recent
             self.data = new
@@ -1012,6 +1052,8 @@ class HeatingRuntime:
 
     def queue_setpoint(self, room, temperature, now):
         key = room["id"]
+        if key in self.dial_pending:
+            return
         if key in self.tasks or now < self.retry_after.get(key, 0):
             return
         revision = self.data["revision"]
@@ -1170,7 +1212,7 @@ class HeatingRuntime:
                 if self.desired_target(room, self.snapshot(self.data["settings"]["active_schedule"]), time.time())[0] != value:
                     return
                 if current["attributes"].get("temperature") != value:
-                    recent = [(sent, at) for sent, at in self.sent_setpoints.get(room["id"], []) if time.time() - at < 120]
+                    recent = [(sent, at) for sent, at in self.sent_setpoints.get(room["id"], []) if time.time() - at < 600]
                     recent.append((value, time.time()))
                     self.sent_setpoints[room["id"]] = recent
                     await self.service("climate", "set_temperature", {"entity_id": room["entity"], "temperature": value})
@@ -1377,6 +1419,11 @@ class HeatingRuntime:
                     faults.append("Commande relais impossible : " + str(exc))
             if actual != memory["desired"] and memory["attempts"] >= 3 and now - memory["last_attempt"] >= 15:
                 faults.append("Relais non confirmé après trois tentatives. Vérifier puis cliquer Réessayer.")
+            old_targets = {r["id"]: r.get("target") for r in self.status.get("rooms", [])}
+            for row in rows:
+                old_target = old_targets.get(row["id"])
+                if old_target is not None and old_target != row["target"]:
+                    self.previous_targets[row["id"]] = (old_target, now)
             self.status = {"rooms": rows, "faults": faults, "health": health_alerts, "relay": actual,
                            "requested": memory["desired"], "heating_count": len(heating),
                            "revision": self.data["revision"], "usage": self.usage_summary()}
