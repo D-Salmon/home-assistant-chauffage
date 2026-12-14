@@ -76,6 +76,7 @@ class HeatingRuntime:
         self.hass = hass
         self.house_name = house_name
         self.store = Store(hass, 1, DOMAIN + "." + entry_id, atomic_writes=True)
+        self.override_history = {}
         self.data = initial_data()
         self.memory = {}
         self.learning = {}
@@ -126,6 +127,7 @@ class HeatingRuntime:
     async def load(self):
         saved = await self.store.async_load()
         if saved:
+            self.override_history = saved.get("override_history", {})
             self.data = saved["configuration"]
             self.memory = saved.get("memory", {})
             self.learning = saved.get("learning", {})
@@ -150,6 +152,7 @@ class HeatingRuntime:
     def storage_payload(self, configuration=None, learning=None, native_confirmed=None, sync_history=None):
         """Build the complete durable state for both regular and transactional saves."""
         return {
+            "override_history": deepcopy(getattr(self, "override_history", {})),
             "configuration": deepcopy(self.data if configuration is None else configuration),
             "memory": deepcopy(self.memory),
             "learning": deepcopy(self.learning if learning is None else learning),
@@ -260,6 +263,19 @@ class HeatingRuntime:
         if self.started:
             await self.tick()
 
+    async def save_with_history(self, payload, room_id, source, now):
+        """Commit configuration and its audit entry together."""
+        history = payload["override_history"]
+        room = next(item for item in payload["configuration"]["rooms"] if item["id"] == room_id)
+        row = next((item for item in self.status.get("rooms", []) if item["id"] == room_id), {})
+        override = room.get("override") or {}
+        event = {"at": now, "source": source, "old": row.get("target"),
+                 "new": override.get("temperature"), "until": override.get("until")}
+        history[room_id] = (history.get(room_id, []) + [event])[-20:]
+        await self.store.async_save(payload)
+        self.override_history = history
+        row["override_history"] = deepcopy(history[room_id])
+
     async def adopt_valve_setpoint(self, room_id, value, mode=None, revision=None, token=None):
         """Turn a physical valve adjustment into a fresh three-hour override."""
         async with self.lock:
@@ -289,6 +305,12 @@ class HeatingRuntime:
             previous, changed_at = self.previous_targets.get(room_id, (None, 0))
             if value == previous and now - changed_at < 600:
                 return
+            # A delayed report after expiry must not restart the same override.
+            history = getattr(self, "override_history", {}).get(room_id, [])
+            last = history[-1] if history else {}
+            if (last.get("new") == value and last.get("until") is not None
+                    and 0 <= now - last["until"] < 600):
+                return
             if state["state"] == "auto":
                 program = self.native_programs.get(room_id)
                 confirmed = self.native_confirmed.get(room_id) or {}
@@ -306,7 +328,7 @@ class HeatingRuntime:
             if numeric is None:
                 return
             new = change(self.data, "override", {"id": room_id, "temperature": numeric, "hours": 3}, now)
-            await self.store.async_save(self.storage_payload(configuration=new))
+            await self.save_with_history(self.storage_payload(configuration=new), room_id, "valve", now)
             self.data = new
             task = self.tasks.pop(room_id, None)
             if task:
@@ -318,11 +340,23 @@ class HeatingRuntime:
         """Distinguish an Auto schedule transition from a physical dial change."""
         expected, coming = self.native_expected(room_id, now)
         previous = self.native_expected(room_id, now - 600)[0]
-        return value in (expected, coming, previous) if expected is not None else False
+        if value in (expected, coming, previous):
+            return True
+        # A cached confirmation can outlive a different program reported by MQTT.
+        topic = self.native_confirmed.get(room_id, {}).get("topic")
+        reported = getattr(self, "mqtt_payloads", {}).get(topic, {})
+        if not reported:
+            return False
+        for stamp in (now, now - 600):
+            current, imminent = self.native_expected(room_id, stamp, reported)
+            if value in (current, imminent):
+                return True
+        return False
 
-    def native_expected(self, room_id, now):
-        """Return the current and imminent setpoints from the compiled program."""
-        program = self.native_programs.get(room_id)
+    def native_expected(self, room_id, now, program=None):
+        """Read either the compiled schedule or the valve's latest report."""
+        if program is None:
+            program = self.native_programs.get(room_id)
         if not program:
             return None, None
         try:
@@ -336,7 +370,7 @@ class HeatingRuntime:
             expected = next((temp for at, temp in reversed(transitions) if at <= minute), None)
             coming = next((temp for at, temp in transitions if 0 < at - minute <= 2), None)
             return expected, coming
-        except (KeyError, ValueError, TypeError, ZoneInfoNotFoundError):
+        except (AttributeError, KeyError, ValueError, TypeError, ZoneInfoNotFoundError):
             return None, None
 
     def native_next_transition(self, room_id, now):
@@ -900,9 +934,16 @@ class HeatingRuntime:
             except (ValueError, TypeError, KeyError) as exc:
                 raise ServiceValidationError(str(exc)) from exc
             # Durable save precedes replacing the live model and sending orders.
-            await self.store.async_save(self.storage_payload(configuration=new, learning=new_learning,
-                                                               native_confirmed=next_native_confirmed,
-                                                               sync_history=next_sync_history))
+            payload = self.storage_payload(configuration=new, learning=new_learning,
+                                           native_confirmed=next_native_confirmed,
+                                           sync_history=next_sync_history)
+            if operation in ("override", "resume"):
+                await self.save_with_history(payload, call.data["payload"]["id"], operation, command_now)
+            else:
+                if operation == "remove_room":
+                    payload["override_history"].pop(room_id, None)
+                await self.store.async_save(payload)
+                self.override_history = payload["override_history"]
             if operation in ("override", "resume"):
                 room_id = call.data.get("payload", {}).get("id")
                 previous_room = next((room for room in self.data["rooms"] if room["id"] == room_id), None)
@@ -1392,6 +1433,7 @@ class HeatingRuntime:
                              "native_program": deepcopy(self.native_programs.get(room["id"])),
                              "native_next_at": native_next_at, "native_next_target": native_next_target,
                              "native_differences": self.native_differences(room, self.native_programs.get(room["id"])),
+                             "override_history": deepcopy(getattr(self, "override_history", {}).get(room["id"], [])),
                              "native_sync_history": deepcopy(getattr(self, "native_sync_history", {}).get(room["id"], [])),
                              "timeline": timeline, "health": health, "battery": battery,
                              "temperature_source": temperature_source,

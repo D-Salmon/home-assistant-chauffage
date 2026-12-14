@@ -1,5 +1,11 @@
 # Historique
 
+## 4.2.10 — 14 décembre 2026
+
+- En mode Auto, le module vérifie également le programme remonté par la vanne pour éviter de confondre une transition automatique avec une dérogation de trois heures.
+- Pendant dix minutes après expiration, un retour de la même consigne ne relance plus la dérogation. Pour réappliquer volontairement cette température pendant ce délai, utilisez la fiche de la pièce.
+- Dans Chauffage, ouvrez une pièce puis « Journal des dérogations ». Les 20 derniers événements sont conservés par pièce à partir de cette mise à jour. La mention « Vanne » indique une valeur observée, sans certitude sur une manipulation physique.
+
 ## 4.2.9 — 13 décembre 2026
 
 - Filtre les retours de consigne et les transitions anticipées avant de créer une dérogation.

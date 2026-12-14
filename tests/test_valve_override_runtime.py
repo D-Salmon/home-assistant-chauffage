@@ -207,6 +207,29 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.runtime.store.async_save.assert_not_awaited()
         self.runtime.tick.assert_awaited_once()
 
+    def test_override_history_survives_expiry_and_blocks_delayed_echo(self):
+        r = self.runtime
+        r.hass.auth = SimpleNamespace(async_get_user=AsyncMock(return_value=SimpleNamespace(is_admin=True)))
+        call = SimpleNamespace(context=SimpleNamespace(user_id="admin"), data={
+            "revision": r.data["revision"], "operation": "override",
+            "payload": {"id": self.room_id, "temperature": 23, "hours": 3},
+        })
+        with patch.object(runtime_module.time, "time", return_value=1100):
+            complete(r.command(call))
+        saved = r.store.async_save.await_args.args[0]
+        self.assertEqual(saved["override_history"][self.room_id][-1]["source"], "override")
+        r.override_history = {}
+        r.store.async_load = AsyncMock(return_value=saved)
+        complete(r.load())
+        r.status["rooms"][0]["target"] = 18
+        r.snapshot = lambda entity: {"state": "heat", "attributes": {"temperature": 23}}
+        with patch.object(runtime_module.time, "time", return_value=11930):
+            complete(r.adopt_valve_setpoint(self.room_id, 23))
+        r.store.async_save.assert_awaited_once()
+        with patch.object(runtime_module.time, "time", return_value=12600):
+            complete(r.adopt_valve_setpoint(self.room_id, 23))
+        self.assertEqual(r.store.async_save.await_count, 2)
+
     def test_return_to_planning_ignores_late_old_setpoint(self):
         self.runtime.snapshot = lambda entity: {"state": "heat", "attributes": {"temperature": 20}}
         self.runtime.sent_setpoints[self.room_id] = []
@@ -218,6 +241,7 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         with patch.object(runtime_module.time, "time", return_value=1100):
             complete(self.runtime.command(call))
         self.assertIsNone(self.runtime.data["rooms"][0]["override"])
+        self.assertEqual(self.runtime.override_history[self.room_id][-1]["source"], "resume")
         self.assertEqual(self.runtime.sent_setpoints[self.room_id], [(20.0, 1100)])
         with patch.object(runtime_module.time, "time", return_value=1101):
             complete(self.runtime.adopt_valve_setpoint(self.room_id, 20))
@@ -508,6 +532,24 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         with patch.object(runtime_module.time, "time", return_value=1100):
             complete(r.adopt_valve_setpoint(self.room_id, 18))
         r.store.async_save.assert_not_awaited()
+
+    def test_reported_program_can_differ_from_cached_confirmation(self):
+        r = self.runtime
+        r.data["rooms"][0]["override"] = None
+        r.data["settings"]["native_schedule_enabled"] = True
+        r.status["rooms"][0].update(target=18, native_schedule="active")
+        program = {"weekly_schedule_thursday": "00:00/18"}
+        r.native_programs[self.room_id] = program
+        r.native_confirmed[self.room_id] = {"topic": "trv", "program": program}
+        r.mqtt_payloads = {"trv": {"weekly_schedule_thursday": "00:00/20 00:17/21 00:20/19"}}
+        for value in (20, 21, 19, 22):
+            r.snapshot = lambda entity: {"state": "auto", "attributes": {"temperature": value}}
+            with patch.object(runtime_module.time, "time", return_value=1100):
+                complete(r.adopt_valve_setpoint(self.room_id, value))
+            if value != 22:
+                r.store.async_save.assert_not_awaited()
+        event = r.store.async_save.await_args.args[0]["override_history"][self.room_id][-1]
+        self.assertEqual(event, {"source": "valve", "old": 18, "new": 22, "at": 1100, "until": 11900})
 
     def test_confirmed_auto_dial(self):
         r = self.runtime
