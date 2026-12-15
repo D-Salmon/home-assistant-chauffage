@@ -93,6 +93,7 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.runtime.native_mismatches = {}
         self.runtime.native_rejected = {}
         self.runtime.native_tasks = {}
+        self.runtime.native_sent_at = {}
         self.runtime.native_sources = {}
         self.runtime.native_confirmed = {}
         self.runtime.native_sync_history = {}
@@ -209,6 +210,7 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
 
     def test_override_history_survives_expiry_and_blocks_delayed_echo(self):
         r = self.runtime
+        r.native_sent_at[self.room_id] = 1099
         r.hass.auth = SimpleNamespace(async_get_user=AsyncMock(return_value=SimpleNamespace(is_admin=True)))
         call = SimpleNamespace(context=SimpleNamespace(user_id="admin"), data={
             "revision": r.data["revision"], "operation": "override",
@@ -510,6 +512,37 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
             if value != 22:
                 r.store.async_save.assert_not_awaited()
         self.assertEqual(r.data["rooms"][0]["override"], {"temperature": 22, "until": 11921})
+
+    def test_sync_reports_do_not_start_overrides(self):
+        r = self.runtime
+        r.data["rooms"][0]["override"] = None
+        r.record_native_sync(self.room_id, "attempt", "Envoi", 1000)
+        for delay, target, value, mode in [(6, 21, 17, "heat"), (13, 21, 17, "auto"),
+                                            (17, 17, 18, "heat"), (59, 21, 17, "heat")]:
+            r.status["rooms"][0]["target"] = target
+            r.snapshot = lambda entity: {"state": mode, "attributes": {"temperature": value}}
+            with patch.object(runtime_module.time, "time", return_value=1005 + delay):
+                complete(r.adopt_valve_setpoint(self.room_id, value, observed_at=1000 + delay))
+            r.store.async_save.assert_not_awaited()
+            event = r.storage_payload()["native_sync_history"][self.room_id][-1]
+            self.assertEqual((event["status"], event["at"]), ("ignored", 1000 + delay))
+            self.assertTrue(r.native_sync_dirty)
+        with patch.object(runtime_module.time, "time", return_value=1065):
+            complete(r.adopt_valve_setpoint(self.room_id, 17, observed_at=1060))
+        self.assertEqual(r.data["rooms"][0]["override"], {"temperature": 17, "until": 11865})
+
+    def test_guard_is_per_room_and_restarts_after_send_and_confirmation(self):
+        r = self.runtime
+        check = r.sync_in_progress_or_recent
+        r.native_tasks[self.room_id] = object()
+        self.assertTrue(check(self.room_id, 1000, 1005))
+        self.assertFalse(check("other", 1000, 1005))
+        r.native_tasks.clear()
+        r.native_sent_at[self.room_id] = 1010
+        self.assertTrue(check(self.room_id, 1069, 1074))
+        r.record_native_sync(self.room_id, "success", "Confirmé", 1071)
+        self.assertTrue(check(self.room_id, 1130, 1135))
+        self.assertFalse(check(self.room_id, 1131, 1136))
 
     def test_last_notch_wins(self):
         r = self.runtime

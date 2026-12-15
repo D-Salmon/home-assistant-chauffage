@@ -1,5 +1,11 @@
 # Historique
 
+## 4.2.11 — 15 décembre 2026
+
+- Une consigne remontée par une vanne pendant l’envoi de son programme ou dans les 60 secondes suivant l’envoi ou sa confirmation ne crée plus de dérogation. La protection est propre à chaque pièce.
+- Les changements stables écartés apparaissent dans **Historique de synchronisation**, avec la consigne reçue et la consigne attendue.
+- Pendant cette fenêtre, une manipulation de la molette peut aussi être ignorée. Utilisez la fiche de la pièce pour appliquer immédiatement une consigne temporaire. Les dérogations en cours restent inchangées.
+
 ## 4.2.10 — 14 décembre 2026
 
 - En mode Auto, le module vérifie également le programme remonté par la vanne pour éviter de confondre une transition automatique avec une dérogation de trois heures.

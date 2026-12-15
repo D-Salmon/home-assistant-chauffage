@@ -118,6 +118,7 @@ class HeatingRuntime:
         self.native_mismatches = {}
         self.native_rejected = {}
         self.native_tasks = {}
+        self.native_sent_at = {}
         self.native_sources = {}
         self.native_confirmed = {}
         self.native_sync_history = {}
@@ -170,7 +171,8 @@ class HeatingRuntime:
         event = {"at": time.time() if now is None else now, "status": status, "message": message}
         if differences:
             event["differences"] = list(differences)
-        if history and history[-1].get("status") == status and history[-1].get("message") == message:
+        if (status not in ("attempt", "success", "ignored") and history
+                and history[-1].get("status") == status and history[-1].get("message") == message):
             return False
         history.append(event)
         self.native_sync_history[room_id] = history[-20:]
@@ -245,18 +247,18 @@ class HeatingRuntime:
                 token = object()
                 self.dial_pending[room["id"]] = token
                 self.hass.async_create_task(self.valve_setpoint_changed(
-                    room["id"], new_temp, new_state.state, self.data["revision"], token))
+                    room["id"], new_temp, new_state.state, self.data["revision"], token, time.time()))
                 return
             if not self.lock.locked():
                 self.hass.async_create_task(self.tick())
 
-    async def valve_setpoint_changed(self, room_id, value, mode, revision, token):
+    async def valve_setpoint_changed(self, room_id, value, mode, revision, token, observed_at):
         # Wait for the last notch of the dial and for transient Zigbee echoes.
         try:
             await asyncio.sleep(5)
             if self.dial_pending.get(room_id) is not token or not self.started:
                 return
-            await self.adopt_valve_setpoint(room_id, value, mode, revision, token)
+            await self.adopt_valve_setpoint(room_id, value, mode, revision, token, observed_at)
         finally:
             if self.dial_pending.get(room_id) is token:
                 self.dial_pending.pop(room_id)
@@ -276,7 +278,17 @@ class HeatingRuntime:
         self.override_history = history
         row["override_history"] = deepcopy(history[room_id])
 
-    async def adopt_valve_setpoint(self, room_id, value, mode=None, revision=None, token=None):
+    def sync_in_progress_or_recent(self, room_id, observed_at, now):
+        """Check the report time, including the five seconds spent debouncing."""
+        if room_id in self.native_tasks:
+            return True
+        last = getattr(self, "native_sent_at", {}).get(room_id, 0)
+        history = self.native_sync_history.get(room_id, [])
+        stamps = [e["at"] for e in history if e["status"] in ("attempt", "success")]
+        return any(stamp and observed_at - 60 < stamp <= now for stamp in [last, *stamps])
+
+    async def adopt_valve_setpoint(self, room_id, value, mode=None, revision=None, token=None,
+                                   observed_at=None):
         """Turn a physical valve adjustment into a fresh three-hour override."""
         async with self.lock:
             now = time.time()
@@ -295,6 +307,13 @@ class HeatingRuntime:
                 return
             row = next((r for r in self.status.get("rooms", []) if r["id"] == room_id), None)
             if not row or row.get("target") is None or value == row["target"]:
+                return
+            observed_at = now if observed_at is None else observed_at
+            if self.sync_in_progress_or_recent(room_id, observed_at, now):
+                self.record_native_sync(
+                    room_id, "ignored",
+                    f"Consigne de vanne ignorée pendant la synchronisation ou dans les 60 s suivantes "
+                    f"({value} °C, consigne attendue {row['target']} °C).", observed_at)
                 return
             if any(isinstance(row.get(k), (int, float)) and 0 <= row[k] - now <= 120 and row.get(v) == value
                    for k, v in (("next_transition_at", "next_transition_target"),
@@ -733,6 +752,7 @@ class HeatingRuntime:
             return False
 
     async def publish_native_program(self, room, topic, program):
+        sending = False
         try:
             async with self.native_limit:
                 if (not self.started or not self.data["settings"].get("native_schedule_enabled")
@@ -741,6 +761,7 @@ class HeatingRuntime:
                                    for current in self.data["rooms"])):
                     return
                 desired = {"schedule_group_to_edit": "1", **program, "schedule_active_group": "1"}
+                sending = True
                 await self.service("mqtt", "publish", {"topic": topic + "/set", "payload": json.dumps(desired), "qos": 1})
                 await self.service("mqtt", "publish", {"topic": topic + "/get", "payload": json.dumps({key: "" for key in desired}), "qos": 1})
         except Exception as exc:
@@ -748,6 +769,8 @@ class HeatingRuntime:
             self.record_native_sync(room["id"], "error", self.native_errors[room["id"]])
             _LOGGER.warning("Synchronisation du planning impossible pour %s: %s", room["entity"], exc)
         finally:
+            if sending:
+                self.native_sent_at[room["id"]] = time.time()
             self.native_tasks.pop(room["id"], None)
 
     def queue_native_auto(self, room):
