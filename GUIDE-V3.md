@@ -2,14 +2,14 @@
 
 L’intégration locale **Ma maison - Chauffage** conserve une seule liste de pièces, utilisée par l’affichage, les consignes et la commande chaudière. Ajouter, renommer ou retirer une vanne ne nécessite plus de YAML, d’assistants supplémentaires ni de redémarrage HA.
 
-## Installation avec HACS — version 4.2.8
+## Installation avec HACS — version 4.3.0
 
 Prérequis : Home Assistant **2025.7 ou ultérieur**, HACS installé et configuré, compte administrateur HA. Sur Home Assistant OS, si HACS n’est pas encore présent, suivre son [installation officielle, onglet OS/Supervised](https://www.hacs.dev/docs/use/download/download/), puis sa [configuration initiale](https://www.hacs.dev/docs/use/configuration/basic/).
 
 1. [Ouvrir ce dépôt dans HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=D-Salmon&repository=home-assistant-chauffage&category=integration). Si nécessaire, renseigner l’adresse de votre Home Assistant. Autre chemin : **HACS → ⋮ → Dépôts personnalisés**, URL `https://github.com/D-Salmon/home-assistant-chauffage`, type **Intégration**, puis Ajouter.
-2. Ouvrir **Ma maison - Chauffage** dans HACS et télécharger la version **4.2.8** ou une version ultérieure. Le dépôt est ajouté comme dépôt personnalisé ; il n’est pas dans le catalogue par défaut.
+2. Ouvrir **Ma maison - Chauffage** dans HACS et télécharger la version **4.3.0** ou une version ultérieure. Le dépôt est ajouté comme dépôt personnalisé ; il n’est pas dans le catalogue par défaut.
 3. **Redémarrer Home Assistant**. Ouvrir **Paramètres → Appareils et services → Ajouter une intégration → Ma maison - Chauffage**. Une seule maison est prise en charge ; le chauffage démarre désactivé.
-4. La ressource JavaScript est ajoutée automatiquement au démarrage en mode de ressources Lovelace stockées. Vérifier si besoin dans **Paramètres → Tableaux de bord → ⋮ → Ressources** qu’une seule entrée `/ma-maison-chauffage-assets/bootstrap-v3.js?v=4.2.8` de type **Module JavaScript** est présente.
+4. La ressource JavaScript est ajoutée automatiquement au démarrage en mode de ressources Lovelace stockées. Vérifier si besoin dans **Paramètres → Tableaux de bord → ⋮ → Ressources** qu’une seule entrée `/ma-maison-chauffage-assets/bootstrap-v3.js?v=4.3.0` de type **Module JavaScript** est présente.
 5. Recharger complètement le navigateur. Modifier un tableau de bord, choisir **Ajouter une carte → Manuel**, puis saisir `type: custom:ma-maison-chauffage-card`. La carte peut aussi apparaître dans la liste après l’ajout de la ressource.
 6. Créer les assistants **Planning** souhaités dans **Paramètres → Appareils et services → Entrées → Créer une entrée → Planning** (le libellé peut être « Assistants » selon la traduction). Par exemple : Habituel et Vacances. Un programme contient une semaine complète, avec des horaires différentes en semaine et le week-end.
 7. Dans **Réglages** de la carte, choisir le relais chaudière et ces assistants Planning. Enregistrer en laissant **Chauffage autorisé** décoché.
@@ -55,6 +55,16 @@ Chaque fiche gère une vanne ; une vanne ne peut appartenir à deux pièces. Le 
 Dans la modification d’une pièce, **Déclencheur de pause** permet de choisir un `binary_sensor`, un `input_boolean` ou un `switch`. Quand l’entité est active (`on`), la vanne de cette pièce est immédiatement mise sur OFF, y compris si son planning natif est en mode Auto, et elle ne demande pas la chaudière. Quand elle redevient inactive, la vanne revient immédiatement au mode et au planning courants. Une entité indisponible suspend également la pièce par sécurité. Cela convient notamment à un capteur de fenêtre ou à un interrupteur maintenu ; il n’y a pas de durée temporisée.
 
 Dans **Capteurs facultatifs**, une pièce peut aussi recevoir un capteur de température en °C et l’entité `number` correspondant à **External temperature** de sa vanne. Pour une Sonoff TRV2/TRV-ZBT via Zigbee2MQTT, cette entité contient généralement `external_temperature_input` dans son identifiant. Les deux champs se configurent ensemble. L’intégration transmet chaque nouvelle mesure, sélectionne automatiquement `remote_temperature` sur la vanne, relit sa confirmation MQTT, l’affiche comme température actuelle et l’utilise pour l’apprentissage. Tant que la source externe n’est pas confirmée, la pièce ne peut pas demander la chaudière et une anomalie visible l’indique. Si le capteur externe est retiré, la vanne revient sur `local_temperature`.
+
+### Régulation proportionnelle par pièce
+
+La modification de chaque pièce propose séparément **Activer la régulation adaptative**. Il n’existe pas d’activation générale : laissez l’option désactivée dans les pièces qui doivent conserver la régulation standard, puis activez-la seulement là où une Sonoff TRV-ZBT Gen2 et un thermomètre externe sont configurés. Il devient donc possible de tester les chambres, puis d’activer ultérieurement le séjour après l’ajout de son thermomètre.
+
+Le calcul démarre immédiatement avec un TPI tenant compte de l’écart à la consigne et, lorsqu’elle est configurée, de la température extérieure. Un modèle thermique local apprend ensuite progressivement la réponse réelle de la pièce et corrige une partie de la demande. Le diagnostic affiche l’ouverture finale, la demande TPI, la valeur proposée par le modèle, le nombre d’intervalles exploitables et la confiance accordée à l’apprentissage.
+
+Sur la TRV-ZBT Gen2, `heating_valve_position` est l’ouverture en état de chauffe et `idle_valve_position` l’ouverture en état de repos. La carte écrit donc le même pourcentage dans les deux champs : `37 / 37` maintient physiquement environ 37 % d’ouverture, mais le radiateur ne chauffe que lorsque de l’eau chaude circule. Une demande nulle, une fenêtre ouverte, une mesure nécessaire indisponible ou l’arrêt général impose `0 / 0`. Les petits changements sont regroupés et espacés pour limiter l’usure du moteur et des piles.
+
+Avant la première commande directe, les deux valeurs standard sont mémorisées. Si elles valent `100 / 0`, elles sont restaurées lorsque l’option est désactivée ou lorsque la pièce est retirée. Une restauration refusée par une vanne momentanément indisponible est conservée et retentée. Le réglage **Ouverture maximale** permet de plafonner un radiateur surdimensionné ; commencer à 100 % est recommandé. `Smart temperature control` doit être sur **OFF** dans Zigbee2MQTT pour rendre les positions pilotables. Le planning natif de la vanne n’est pas utilisé dans cette pièce tant que le mode proportionnel est actif.
 
 ## Les quatre profils
 
@@ -102,7 +112,7 @@ Dans l’historique des températures, déplacer la souris ou le doigt sur la co
 
 ## Coordination chaudière et défauts
 
-Les TRV régulent localement ; le pilote choisit le mode **heat** et la consigne. Activer le contrôle intelligent/PID dans Zigbee2MQTT si souhaité. Une seule demande valide `hvac_action: heating` suffit pour demander la chaudière.
+En mode standard, les TRV régulent localement ; le pilote choisit le mode **heat** et la consigne, et une demande valide `hvac_action: heating` suffit pour demander la chaudière. En mode proportionnel, la carte commande elle-même l’ouverture et demande la chaudière dès que l’ouverture calculée est supérieure à 0 %. `Smart temperature control` peut rester un réglage indépendant pour les pièces standard, mais doit être sur **OFF** dans une pièce proportionnelle.
 
 Valeurs initiales : confirmation 30 s, arrêt après disparition de la demande 30 s, délai minimal avant relance du chauffage 180 s. La réévaluation est périodique toutes les 15 s et réagit aux changements d’état. Adapter ces valeurs à la chaudière. Au redémarrage avec relais OFF, ce délai minimal avant relance est recompté prudemment.
 

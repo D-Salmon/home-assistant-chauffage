@@ -1,5 +1,17 @@
 # Historique
 
+## 4.3.0 — 16 décembre 2026
+
+- Ajoute une régulation proportionnelle adaptative, activable indépendamment dans chaque pièce et désactivée par défaut.
+- Exige une sonde de température externe dans toute pièce où ce mode est activé ; les autres pièces conservent strictement leur régulation actuelle.
+- Combine la formule TPI immédiatement opérationnelle avec un modèle thermique qui apprend progressivement le gain du radiateur et les pertes vers l’extérieur.
+- Pilote la Sonoff TRV-ZBT Gen2 en écrivant le même pourcentage dans `heating_valve_position` et `idle_valve_position`, avec limitation des petits changements pour ménager le moteur et les piles.
+- Permet de plafonner séparément l’ouverture maximale de chaque radiateur.
+- Ferme la vanne à `0 / 0` si la fenêtre est ouverte, si une mesure nécessaire devient indisponible ou si le chauffage général est arrêté.
+- Mémorise les positions standard de la vanne avant le premier pilotage direct et les restaure lorsque l’option est désactivée ou la pièce retirée.
+- Désactive le planning natif uniquement dans les pièces pilotées proportionnellement et affiche l’ouverture, la part TPI, la correction apprise et son niveau de confiance dans les diagnostics.
+- Remet à zéro l’apprentissage proportionnel avec l’action existante de réinitialisation de la pièce.
+
 ## 4.2.8 — 8 décembre 2026
 
 - Pondère les vitesses de chauffe et de refroidissement selon la récence, la proximité de la température extérieure, la température intérieure de départ et l’écart de consigne.

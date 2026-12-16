@@ -22,6 +22,7 @@ from .model import change, decide, initial_data, supported_temperature, target, 
 from .learning import add_sample, estimate_minutes, upcoming_blocks
 from .mqtt_topics import bridge_devices, discover_topic
 from .native_schedule import compile_week
+from .proportional import add_sample as add_proportional_sample, demand as proportional_demand
 from .usage import advance
 
 DOMAIN = "ma_maison_chauffage"
@@ -79,6 +80,11 @@ class HeatingRuntime:
         self.data = initial_data()
         self.memory = {}
         self.learning = {}
+        self.proportional_learning = {}
+        self.proportional_originals = {}
+        self.proportional_state = {}
+        self.proportional_tasks = {}
+        self.proportional_errors = {}
         self.overheated_rooms = {}
         self.usage = {"days": {}, "reset_at": None}
         self.usage_last_at = None
@@ -127,6 +133,8 @@ class HeatingRuntime:
             self.data = saved["configuration"]
             self.memory = saved.get("memory", {})
             self.learning = saved.get("learning", {})
+            self.proportional_learning = saved.get("proportional_learning", {})
+            self.proportional_originals = saved.get("proportional_originals", {})
             self.usage = saved.get("usage", {"days": {}, "reset_at": None})
             self.native_confirmed = saved.get("native_confirmed", {})
             self.native_sync_history = saved.get("native_sync_history", {})
@@ -138,6 +146,8 @@ class HeatingRuntime:
             room.setdefault("pause_entity", "")
             room.setdefault("external_temperature_sensor", "")
             room.setdefault("external_temperature_input", "")
+            room.setdefault("proportional_enabled", False)
+            room.setdefault("proportional_max_opening", 100)
         if not had_house_name:
             self.data["settings"]["house_name"] = self.house_name
 
@@ -145,12 +155,17 @@ class HeatingRuntime:
         await self.store.async_save(self.storage_payload())
         self.native_sync_dirty = False
 
-    def storage_payload(self, configuration=None, learning=None, native_confirmed=None, sync_history=None):
+    def storage_payload(self, configuration=None, learning=None, native_confirmed=None, sync_history=None,
+                        proportional_learning=None, proportional_originals=None):
         """Build the complete durable state for both regular and transactional saves."""
         return {
             "configuration": deepcopy(self.data if configuration is None else configuration),
             "memory": deepcopy(self.memory),
             "learning": deepcopy(self.learning if learning is None else learning),
+            "proportional_learning": deepcopy(getattr(self, "proportional_learning", {})
+                                                if proportional_learning is None else proportional_learning),
+            "proportional_originals": deepcopy(getattr(self, "proportional_originals", {})
+                                                if proportional_originals is None else proportional_originals),
             "usage": deepcopy(getattr(self, "usage", {"days": {}, "reset_at": None})),
             "native_confirmed": deepcopy(self.native_confirmed if native_confirmed is None else native_confirmed),
             "native_sync_history": deepcopy(getattr(self, "native_sync_history", {})
@@ -228,6 +243,9 @@ class HeatingRuntime:
                 for paused_room in self.data["rooms"]:
                     if paused_room.get("pause_entity") == entity:
                         task = self.tasks.pop(paused_room["id"], None)
+                        if task:
+                            task.cancel()
+                        task = getattr(self, "proportional_tasks", {}).pop(paused_room["id"], None)
                         if task:
                             task.cancel()
                         self.hass.async_create_task(self.pause_valve(paused_room))
@@ -564,6 +582,142 @@ class HeatingRuntime:
                 return topic
         return None
 
+    def proportional_topic(self, room):
+        """Return a topic that exposes both TRV-ZBT Gen2 valve positions."""
+        topic = room.get("running_state_topic") or self.discovered_topics.get(room["id"])
+        if not topic:
+            return None
+        payload = self.mqtt_payloads.get(topic, {})
+        if self.native_topic(room) or ("heating_valve_position" in payload and "idle_valve_position" in payload):
+            return topic
+        return None
+
+    def proportional_fault(self, room):
+        """Validate direct control and remember the standard positions to restore."""
+        topic = self.proportional_topic(room)
+        if not topic:
+            return "Régulation proportionnelle indisponible : TRV-ZBT Gen2 ou positions MQTT introuvables"
+        payload = self.mqtt_payloads.get(topic, {})
+        if payload.get("smart_temperature_control") == "ON":
+            return "Désactivez Smart temperature control dans Zigbee2MQTT"
+        try:
+            heating = round(float(payload["heating_valve_position"]))
+            idle = round(float(payload["idle_valve_position"]))
+        except (KeyError, TypeError, ValueError):
+            return "Positions de vanne en attente de lecture Zigbee2MQTT"
+        if not (0 <= heating <= 100 and 0 <= idle <= 100):
+            return "Positions de vanne invalides"
+        if room["id"] not in self.proportional_originals:
+            self.proportional_originals[room["id"]] = {
+                "topic": topic, "entity": room["entity"], "name": room["name"],
+                "heating_valve_position": heating, "idle_valve_position": idle,
+            }
+        return None
+
+    def queue_proportional_position(self, room, percent, now, force=False):
+        """Throttle motor movement while never delaying a safety close."""
+        key = room["id"]
+        percent = max(0, min(100, round(percent)))
+        if key in self.proportional_tasks:
+            return
+        previous = self.proportional_state.get(key, {})
+        last = previous.get("requested")
+        sent_at = previous.get("sent_at", 0)
+        topic = self.proportional_topic(room)
+        reported = self.mqtt_payloads.get(topic, {}) if topic else {}
+        try:
+            confirmed = (round(float(reported.get("heating_valve_position"))) == percent
+                         and round(float(reported.get("idle_valve_position"))) == percent)
+        except (TypeError, ValueError):
+            confirmed = False
+        if confirmed:
+            if last is None:
+                self.proportional_state[key] = {"requested": percent, "sent_at": now, "topic": topic}
+            return
+        if last == percent and now - sent_at < 300:
+            return
+        if not force and last is not None:
+            if percent and last and abs(percent - last) < 5:
+                return
+            if percent and now - sent_at < 300:
+                return
+        task = self.hass.async_create_task(self.publish_proportional_position(room, percent))
+        self.proportional_tasks[key] = task
+        task.add_done_callback(lambda finished: self.proportional_tasks.pop(key, None)
+                               if self.proportional_tasks.get(key) is finished else None)
+
+    async def publish_proportional_position(self, room, percent):
+        """Hold the same opening while the Gen2 reports heating or idle."""
+        try:
+            async with self.limit:
+                current = next((item for item in self.data["rooms"] if item["id"] == room["id"]), None)
+                if not self.started or current is None or not current.get("proportional_enabled"):
+                    return
+                if percent > 0 and (not self.data["settings"]["enabled"] or self.room_paused(current, time.time())):
+                    percent = 0
+                topic = self.proportional_topic(current)
+                if not topic:
+                    raise ValueError("topic ou positions TRV-ZBT introuvables")
+                payload = {"heating_valve_position": percent, "idle_valve_position": percent}
+                await self.service("mqtt", "publish", {
+                    "topic": topic + "/set", "payload": json.dumps(payload), "qos": 1,
+                })
+                await self.service("mqtt", "publish", {
+                    "topic": topic + "/get",
+                    "payload": json.dumps({"heating_valve_position": "", "idle_valve_position": ""}), "qos": 1,
+                })
+                self.proportional_state[room["id"]] = {
+                    "requested": percent, "sent_at": time.time(), "topic": topic,
+                }
+                self.proportional_errors.pop(room["id"], None)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self.proportional_errors[room["id"]] = "Position proportionnelle non envoyée : " + str(exc)
+            _LOGGER.warning("Commande proportionnelle impossible pour %s: %s", room["entity"], exc)
+        finally:
+            self.publish()
+
+    async def restore_proportional_valve(self, room):
+        """Restore the heating/idle openings captured before direct control."""
+        original = self.proportional_originals.get(room["id"])
+        if not original:
+            return
+        try:
+            topic = original.get("topic") or room.get("running_state_topic") or self.discovered_topics.get(room["id"])
+            if not topic:
+                raise ValueError("topic Zigbee2MQTT introuvable")
+            payload = {key: original[key] for key in ("heating_valve_position", "idle_valve_position")}
+            await self.service("mqtt", "publish", {
+                "topic": topic + "/set", "payload": json.dumps(payload), "qos": 1,
+            })
+            await self.service("mqtt", "publish", {
+                "topic": topic + "/get", "payload": json.dumps({key: "" for key in payload}), "qos": 1,
+            })
+            next_originals = deepcopy(self.proportional_originals)
+            next_originals.pop(room["id"], None)
+            await self.store.async_save(self.storage_payload(proportional_originals=next_originals))
+            self.proportional_originals = next_originals
+            self.proportional_state.pop(room["id"], None)
+            self.proportional_errors.pop(room["id"], None)
+        except Exception as exc:
+            self.proportional_errors[room["id"]] = "Positions standard non restaurées : " + str(exc)
+            _LOGGER.warning("Restauration proportionnelle impossible pour %s: %s", room.get("entity", "vanne"), exc)
+
+    def queue_proportional_restore(self, room):
+        """Retry a failed restoration without blocking the control loop."""
+        key = room["id"]
+        if key in self.proportional_tasks:
+            return
+        state = self.proportional_state.setdefault(key, {})
+        if time.time() - state.get("restore_attempt", 0) < 60:
+            return
+        state["restore_attempt"] = time.time()
+        task = self.hass.async_create_task(self.restore_proportional_valve(room))
+        self.proportional_tasks[key] = task
+        task.add_done_callback(lambda finished: self.proportional_tasks.pop(key, None)
+                               if self.proportional_tasks.get(key) is finished else None)
+
     def native_ready(self, room, settings, now):
         if not settings.get("native_schedule_enabled") or self.schedule_data is None:
             return False
@@ -718,6 +872,10 @@ class HeatingRuntime:
             for task in source_tasks.values():
                 task.cancel()
             source_tasks.clear()
+            proportional_tasks = getattr(self, "proportional_tasks", {})
+            for task in proportional_tasks.values():
+                task.cancel()
+            proportional_tasks.clear()
             for unsub in self.unsubs:
                 unsub()
             self.unsubs.clear()
@@ -749,6 +907,7 @@ class HeatingRuntime:
         if user is None or not user.is_admin:
             raise ServiceValidationError("Un compte administrateur est requis.")
         temperature_source_reset = None
+        proportional_restore = []
         async with self.lock:
             if call.data.get("revision") != self.data["revision"]:
                 raise ServiceValidationError("Les réglages ont changé ailleurs. Rechargez la carte.")
@@ -766,6 +925,8 @@ class HeatingRuntime:
                 self.publish()
                 return
             new_learning = deepcopy(self.learning)
+            new_proportional_learning = deepcopy(getattr(self, "proportional_learning", {}))
+            next_proportional_originals = deepcopy(getattr(self, "proportional_originals", {}))
             next_native_confirmed = deepcopy(self.native_confirmed)
             next_sync_history = deepcopy(getattr(self, "native_sync_history", {}))
             try:
@@ -774,12 +935,15 @@ class HeatingRuntime:
                 if operation == "resync_native":
                     room_id = call.data["payload"]["id"]
                     room = next(item for item in self.data["rooms"] if item["id"] == room_id)
+                    if room.get("proportional_enabled"):
+                        raise ValueError("Le planning natif est désactivé pour une pièce en régulation proportionnelle.")
                     if room.get("override") and room["override"]["until"] > command_now:
                         raise ValueError("La dérogation bloque la resynchronisation. Retour au planning nécessaire.")
                     next_native_confirmed.pop(room_id, None)
                 if operation == "reset_learning":
                     room_id = call.data["payload"]["id"]
                     new_learning.pop(room_id, None)
+                    new_proportional_learning.pop(room_id, None)
                     next_native_confirmed.pop(room_id, None)
                 if operation in ("resync_native", "reset_learning"):
                     room_id = call.data["payload"]["id"]
@@ -817,6 +981,11 @@ class HeatingRuntime:
                         if (room_id not in new_rooms or new_rooms[room_id]["entity"] != old_room["entity"]
                                 or new_rooms[room_id].get("external_temperature_sensor", "") != old_room.get("external_temperature_sensor", "")):
                             new_learning.pop(room_id, None)
+                            new_proportional_learning.pop(room_id, None)
+                        if old_room.get("proportional_enabled") and (
+                                room_id not in new_rooms or not new_rooms[room_id].get("proportional_enabled")
+                                or new_rooms[room_id]["entity"] != old_room["entity"]):
+                            proportional_restore.append(deepcopy(old_room))
                 if operation == "save_room":
                     payload = call.data.get("payload", {})
                     requested = payload.get("entity")
@@ -862,7 +1031,9 @@ class HeatingRuntime:
             # Durable save precedes replacing the live model and sending orders.
             await self.store.async_save(self.storage_payload(configuration=new, learning=new_learning,
                                                                native_confirmed=next_native_confirmed,
-                                                               sync_history=next_sync_history))
+                                                               sync_history=next_sync_history,
+                                                               proportional_learning=new_proportional_learning,
+                                                               proportional_originals=next_proportional_originals))
             if operation in ("override", "resume"):
                 room_id = call.data.get("payload", {}).get("id")
                 previous_room = next((room for room in self.data["rooms"] if room["id"] == room_id), None)
@@ -874,6 +1045,8 @@ class HeatingRuntime:
                     self.sent_setpoints[room_id] = recent
             self.data = new
             self.learning = new_learning
+            self.proportional_learning = new_proportional_learning
+            self.proportional_originals = next_proportional_originals
             self.native_confirmed = next_native_confirmed
             self.native_sync_history = next_sync_history
             self.native_sync_dirty = False
@@ -904,6 +1077,10 @@ class HeatingRuntime:
                 for task in source_tasks.values():
                     task.cancel()
                 source_tasks.clear()
+                proportional_tasks = getattr(self, "proportional_tasks", {})
+                for task in proportional_tasks.values():
+                    task.cancel()
+                proportional_tasks.clear()
             if operation == "retry" or settings["relay"] != previous["relay"]:
                 self.reset = True
             if operation == "retry":
@@ -924,6 +1101,8 @@ class HeatingRuntime:
             self.publish()
         if operation in ("save_room", "remove_room"):
             await self.sync_mqtt_topics()
+        for old_room in proportional_restore:
+            await self.restore_proportional_valve(old_room)
         if temperature_source_reset:
             room = next((item for item in self.data["rooms"] if item["id"] == temperature_source_reset), None)
             if room:
@@ -1206,8 +1385,17 @@ class HeatingRuntime:
     async def control_tick(self):
         if not self.started or self.lock.locked():
             return
+        for attribute in ("proportional_learning", "proportional_originals", "proportional_state",
+                          "proportional_tasks", "proportional_errors"):
+            if not hasattr(self, attribute):
+                setattr(self, attribute, {})
         async with self.lock:
             now, s = time.time(), self.data["settings"]
+            configured = {room["id"]: room for room in self.data["rooms"]}
+            for room_id, original in tuple(self.proportional_originals.items()):
+                room = configured.get(room_id)
+                if room is None or not room.get("proportional_enabled"):
+                    self.queue_proportional_restore(room or {"id": room_id, **original})
             schedule = self.snapshot(s["active_schedule"])
             if s["enabled"] and (s["anticipation_enabled"] or s.get("native_schedule_enabled")) and s["active_schedule"]:
                 if self.schedule_data is None or now - self.schedule_data_at >= 60:
@@ -1217,9 +1405,12 @@ class HeatingRuntime:
                         self.schedule_data_at = now
                     except Exception:
                         _LOGGER.debug("Impossible de lire le planning pour l’anticipation", exc_info=True)
+            relay = self.snapshot(s["relay"])
+            actual = relay["state"] if relay else "unknown"
             heating, faults, rows, health_alerts = [], [], [], []
             learning_changed = False
             for room in self.data["rooms"]:
+                proportional = bool(room.get("proportional_enabled"))
                 state = self.snapshot(room["entity"])
                 paused = self.room_paused(room, now)
                 planning_room = {**room, "mode": "planning", "override": None}
@@ -1230,7 +1421,7 @@ class HeatingRuntime:
                     planning_value, planning_profile = None, "planning indisponible"
                 next_at, next_profile, next_target = self.next_planning_transition(
                     room, s, planning_value, now)
-                native_eligible = (s["enabled"] and s.get("native_schedule_enabled") and room["mode"] == "planning"
+                native_eligible = (not proportional and s["enabled"] and s.get("native_schedule_enabled") and room["mode"] == "planning"
                                    and not s["absent"] and not paused
                                    and not (room.get("override") and room["override"]["until"] > now))
                 native_synced = self.native_ready(room, s, now) if native_eligible else False
@@ -1259,10 +1450,10 @@ class HeatingRuntime:
                 if previous_target is not None and (value != previous_target or not isinstance(current_temp, (int, float))
                                                     or current_temp <= value - .2):
                     self.overheated_rooms.pop(room["id"], None)
-                if (heat_state == "heating" and isinstance(current_temp, (int, float))
+                if (not proportional and heat_state == "heating" and isinstance(current_temp, (int, float))
                         and isinstance(value, (int, float)) and current_temp >= value + .5):
                     self.overheated_rooms[room["id"]] = value
-                heat_inhibited = room["id"] in self.overheated_rooms
+                heat_inhibited = not proportional and room["id"] in self.overheated_rooms
                 external_input_ready = not bool(room.get("external_temperature_input"))
                 if room.get("external_temperature_input") and external_fault is None:
                     external_input = self.snapshot(room["external_temperature_input"])
@@ -1286,14 +1477,24 @@ class HeatingRuntime:
                     outdoor_temp = float(outdoor_state["state"]) if outdoor_state and outdoor_state["attributes"].get("unit_of_measurement") == "°C" else None
                 except (TypeError, ValueError):
                     outdoor_temp = None
+                proportional_samples = self.proportional_learning.get(room["id"], [])
+                proportional_info = proportional_demand(
+                    proportional_samples, current_temp, value, outdoor_temp,
+                    room.get("proportional_max_opening", 100),
+                ) if proportional else {"percent": 0, "tpi_percent": 0, "model_percent": None,
+                                        "samples": 0, "confidence": 0.0}
+                originals_before = len(self.proportional_originals)
+                position_fault = self.proportional_fault(room) if proportional else None
+                if len(self.proportional_originals) != originals_before:
+                    learning_changed = True
                 warm_minutes, warm_count = estimate_minutes(learned, current_temp, room["temperatures"]["confort"], now, s["anticipation_window_days"], True, outdoor_temp)
                 cool_minutes, cool_count = estimate_minutes(learned, current_temp, room["temperatures"]["eco"], now, s["anticipation_window_days"], False, outdoor_temp)
                 anticipating = profile == "anticipation chauffe"
                 stopping_early = profile == "anticipation arrêt"
-                fault = external_fault or getattr(self, "external_temperature_errors", {}).get(room["id"])
+                fault = external_fault or getattr(self, "external_temperature_errors", {}).get(room["id"]) or position_fault
                 if fault is None and (not state or state["state"] in ("unknown", "unavailable")):
                     fault = "Vanne indisponible"
-                elif fault is None and heat_state is None:
+                elif fault is None and heat_state is None and not proportional:
                     fault = "État de chauffe inconnu"
                 elif fault is None and s["enabled"] and value is None and not paused:
                     fault = profile
@@ -1304,14 +1505,34 @@ class HeatingRuntime:
                     stamp = dt_util.parse_datetime(seen["state"]) if seen else None
                     if stamp is None or not -60 <= now - stamp.timestamp() <= s["freshness_minutes"] * 60:
                         fault = "Dernier contact trop ancien"
-                if (s["enabled"] and heat_state in ("heating", "idle") and fault is None
+                effective_heating = (proportional_info["percent"] > 0 and actual == "on") if proportional else heat_state == "heating"
+                if (s["enabled"] and (proportional or heat_state in ("heating", "idle")) and fault is None
                         and isinstance(current_temp, (int, float))):
-                    samples, changed = add_sample(learned, now, current_temp, heat_state == "heating",
+                    samples, changed = add_sample(learned, now, current_temp, effective_heating,
                                                   s["anticipation_window_days"], outdoor_temp, value)
                     if changed or samples != learned:
                         self.learning[room["id"]] = samples
                         learning_changed = True
-                if (use_native and state and state["state"] not in ("unknown", "unavailable")
+                if (proportional and s["enabled"] and fault is None and isinstance(value, (int, float))
+                        and isinstance(current_temp, (int, float))):
+                    samples, changed = add_proportional_sample(
+                        proportional_samples, now, current_temp, outdoor_temp, value,
+                        proportional_info["percent"] / 100, actual == "on", s["anticipation_window_days"])
+                    if changed or samples != proportional_samples:
+                        self.proportional_learning[room["id"]] = samples
+                        learning_changed = True
+                if proportional:
+                    if position_fault is None:
+                        requested = (proportional_info["percent"] if s["enabled"] and not paused
+                                     and fault is None and value is not None else 0)
+                        self.queue_proportional_position(room, requested, now, force=requested == 0)
+                    if (value is not None and state and state["state"] not in ("unknown", "unavailable")
+                            and fault not in ("Consigne hors limites de la vanne", "Dernier contact trop ancien")):
+                        if state["state"] != "heat" or attrs.get("temperature") != value or room["id"] in self.command_errors:
+                            self.queue_setpoint(room, value, now)
+                    elif paused and state and state["state"] not in ("off", "unknown", "unavailable"):
+                        self.queue_pause(room)
+                elif (use_native and state and state["state"] not in ("unknown", "unavailable")
                         and fault not in ("Consigne hors limites de la vanne", "Dernier contact trop ancien")):
                     if state["state"] != "auto":
                         self.queue_native_auto(room)
@@ -1320,8 +1541,9 @@ class HeatingRuntime:
                         self.queue_setpoint(room, value, now)
                 elif paused and state and state["state"] not in ("off", "unknown", "unavailable"):
                     self.queue_pause(room)
-                fault = fault or self.command_errors.get(room["id"])
-                native_status = ("active" if use_native and state and state["state"] == "auto"
+                fault = fault or self.command_errors.get(room["id"]) or self.proportional_errors.get(room["id"])
+                native_status = ("proportional" if proportional
+                                 else "active" if use_native and state and state["state"] == "auto"
                                  else "ready" if native_synced
                                  else "unsupported" if s.get("native_schedule_enabled") and not self.native_topic(room)
                                  else "error" if self.native_errors.get(room["id"])
@@ -1336,15 +1558,24 @@ class HeatingRuntime:
                 temperature_source = self.mqtt_payloads.get(source_topic, {}).get("temperature_sensor_select") if source_topic else None
                 if fault:
                     faults.append(room["name"] + " : " + fault)
-                elif s["enabled"] and not paused and heat_state == "heating" and not heat_inhibited:
+                elif s["enabled"] and not paused and ((proportional and proportional_info["percent"] > 0)
+                                                       or (not proportional and heat_state == "heating" and not heat_inhibited)):
                     heating.append(room["id"])
+                displayed_heat_state = ("heating" if proportional_info["percent"] > 0 else "idle") if proportional else heat_state
+                displayed_heat_source = "proportionnel" if proportional else heat_source
                 rows.append({"id": room["id"], "mqtt_auto_detected": bool(self.discovered_topics.get(room["id"])),
                              "current_temperature": current_temp,
                              "temperature": attrs.get("temperature"), "target": value, "profile": profile,
                              "planning_target": planning_value, "planning_profile": planning_profile,
                              "next_transition_at": next_at, "next_transition_profile": next_profile,
                              "next_transition_target": next_target,
-                             "hvac_action": heat_state, "heat_source": heat_source, "heat_inhibited": heat_inhibited,
+                             "hvac_action": displayed_heat_state, "heat_source": displayed_heat_source, "heat_inhibited": heat_inhibited,
+                             "proportional_enabled": proportional,
+                             "proportional_percent": proportional_info["percent"],
+                             "proportional_tpi_percent": proportional_info["tpi_percent"],
+                             "proportional_model_percent": proportional_info["model_percent"],
+                             "proportional_samples": proportional_info["samples"],
+                             "proportional_confidence": proportional_info["confidence"],
                              "native_schedule": native_status,
                              "native_error": self.native_errors.get(room["id"]),
                              "native_program": deepcopy(self.native_programs.get(room["id"])),
@@ -1359,8 +1590,6 @@ class HeatingRuntime:
                              "anticipation_minutes": round(warm_minutes), "anticipation_cool_minutes": round(cool_minutes),
                              "learning_samples": warm_count, "learning_cool_samples": cool_count,
                              "anticipating": anticipating or stopping_early, "paused": paused})
-            relay = self.snapshot(s["relay"])
-            actual = relay["state"] if relay else "unknown"
             usage_elapsed, usage_transition = self.update_usage(now, actual)
             memory, send = decide(s, len(rows), heating, faults, actual, self.memory, now, self.reset)
             self.reset = False

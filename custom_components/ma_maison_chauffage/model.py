@@ -70,7 +70,8 @@ def change(data, operation, payload, now):
     rooms, settings = new["rooms"], new["settings"]
     if operation == "save_room":
         allowed = {"id", "name", "entity", "temperatures", "custom_temperatures", "mode", "last_seen", "pause_entity",
-                   "external_temperature_sensor", "external_temperature_input", "running_state_topic", "resume_override"}
+                   "external_temperature_sensor", "external_temperature_input", "running_state_topic", "resume_override",
+                   "proportional_enabled", "proportional_max_opening"}
         if set(payload) - allowed:
             raise ValueError("Champ de pièce inconnu.")
         resume_override = payload.get("resume_override", False)
@@ -82,6 +83,7 @@ def change(data, operation, payload, now):
         room = deepcopy(old) if old else {
             "id": uuid.uuid4().hex, "mode": "planning", "override": None, "last_seen": "", "pause_entity": "",
             "external_temperature_sensor": "", "external_temperature_input": "", "running_state_topic": "",
+            "proportional_enabled": False, "proportional_max_opening": 100,
             "temperatures": deepcopy(DEFAULT_TEMPS),
         }
         room.update({key: value for key, value in payload.items() if key not in ("resume_override", "custom_temperatures")})
@@ -96,6 +98,14 @@ def change(data, operation, payload, now):
         room["external_temperature_input"] = entity_id(room.get("external_temperature_input", ""), "number", optional=True)
         if bool(room["external_temperature_sensor"]) != bool(room["external_temperature_input"]):
             raise ValueError("Choisissez à la fois le capteur externe et l’entrée External temperature de la vanne.")
+        if not isinstance(room.get("proportional_enabled", False), bool):
+            raise ValueError("Valeur oui/non attendue pour la régulation proportionnelle.")
+        maximum_opening = number(room.get("proportional_max_opening", 100), 10, 100)
+        if maximum_opening != round(maximum_opening):
+            raise ValueError("L’ouverture maximale se règle par pas de 1 %.")
+        room["proportional_max_opening"] = int(maximum_opening)
+        if room["proportional_enabled"] and not room["external_temperature_sensor"]:
+            raise ValueError("Ajoutez un thermomètre externe à la pièce avant d’activer la régulation proportionnelle.")
         pause_entity = room.get("pause_entity", "")
         if pause_entity and (not isinstance(pause_entity, str) or not re.fullmatch(r"(?:binary_sensor|input_boolean|switch)\.[a-z0-9_]+", pause_entity)):
             raise ValueError("Choisissez une entité de fenêtre ou un interrupteur.")

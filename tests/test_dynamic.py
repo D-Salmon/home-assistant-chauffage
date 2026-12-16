@@ -70,6 +70,18 @@ class ModelTests(unittest.TestCase):
             room(data, 1, external_temperature_sensor="sensor.other",
                  external_temperature_input="number.bedroom_trv_external_temperature_input")
 
+    def test_proportional_control_is_per_room_and_requires_remote_temperature(self):
+        with self.assertRaisesRegex(ValueError, "thermomètre externe"):
+            room(model.initial_data(), proportional_enabled=True)
+        data = room(model.initial_data(), external_temperature_sensor="sensor.bedroom_temperature",
+                    external_temperature_input="number.bedroom_external_temperature_input",
+                    proportional_enabled=True, proportional_max_opening=70)
+        configured = data["rooms"][0]
+        self.assertTrue(configured["proportional_enabled"])
+        self.assertEqual(configured["proportional_max_opening"], 70)
+        other = room(data, 1)
+        self.assertFalse(other["rooms"][1]["proportional_enabled"])
+
     def test_all_profiles_and_durable_override(self):
         data = room(model.initial_data())
         r = data["rooms"][0]
@@ -236,10 +248,10 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         for task in [*self.runtime.tasks.values(), *self.runtime.external_temperature_tasks.values(),
-                     *self.runtime.temperature_source_tasks.values()]:
+                     *self.runtime.temperature_source_tasks.values(), *self.runtime.proportional_tasks.values()]:
             task.cancel()
         pending = [*self.runtime.tasks.values(), *self.runtime.external_temperature_tasks.values(),
-                   *self.runtime.temperature_source_tasks.values()]
+                   *self.runtime.temperature_source_tasks.values(), *self.runtime.proportional_tasks.values()]
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
 
@@ -251,7 +263,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def drain(self):
         pending = [*self.runtime.tasks.values(), *self.runtime.external_temperature_tasks.values(),
-                   *self.runtime.temperature_source_tasks.values()]
+                   *self.runtime.temperature_source_tasks.values(), *self.runtime.proportional_tasks.values()]
         if pending:
             await asyncio.wait_for(asyncio.gather(*pending), timeout=3)
         await asyncio.sleep(0)
@@ -303,6 +315,46 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         local_commands = [json.loads(data["payload"]) for domain, action, data in self.hass.calls
                           if domain == "mqtt" and action == "publish" and data["topic"].endswith("/set")]
         self.assertIn({"temperature_sensor_select": "local_temperature"}, local_commands)
+
+    async def test_proportional_control_writes_both_positions_and_restores_standard_values(self):
+        self.add_entity(0)
+        self.hass.entities["sensor.bedroom_temperature"] = SimpleNamespace(
+            state="19.5", attributes={"unit_of_measurement": "°C"})
+        self.hass.entities["number.room_0_external_temperature_input"] = SimpleNamespace(
+            state="19.5", attributes={"min": 0, "max": 99.9})
+        topic = "zigbee2mqtt/Bedroom valve"
+        self.runtime.mqtt_payloads[topic] = {
+            "temperature_sensor_select": "remote_temperature",
+            "heating_valve_position": 100,
+            "idle_valve_position": 0,
+            "smart_temperature_control": "OFF",
+        }
+        await self.command("settings", {"relay": "switch.boiler", "confirm_seconds": 0,
+                                         "minimum_off": 0})
+        await self.command("settings", {"enabled": True})
+        await self.command("save_room", {
+            "entity": "climate.room_0", "name": "Bedroom", "mode": "confort",
+            "external_temperature_sensor": "sensor.bedroom_temperature",
+            "external_temperature_input": "number.room_0_external_temperature_input",
+            "running_state_topic": topic, "proportional_enabled": True,
+            "proportional_max_opening": 100,
+        })
+        await self.drain()
+        commands = [json.loads(data["payload"]) for domain, action, data in self.hass.calls
+                    if domain == "mqtt" and action == "publish" and data["topic"] == topic + "/set"]
+        position = next(payload for payload in commands if "heating_valve_position" in payload)
+        self.assertEqual(position["heating_valve_position"], position["idle_valve_position"])
+        self.assertEqual(position, {"heating_valve_position": 30, "idle_valve_position": 30})
+        room_id = self.runtime.data["rooms"][0]["id"]
+        self.assertEqual(self.runtime.proportional_originals[room_id]["heating_valve_position"], 100)
+        self.assertEqual(self.runtime.status["rooms"][0]["proportional_percent"], 30)
+
+        self.hass.calls.clear()
+        await self.command("save_room", {"id": room_id, "proportional_enabled": False})
+        restored = [json.loads(data["payload"]) for domain, action, data in self.hass.calls
+                    if domain == "mqtt" and action == "publish" and data["topic"] == topic + "/set"]
+        self.assertIn({"heating_valve_position": 100, "idle_valve_position": 0}, restored)
+        self.assertNotIn(room_id, self.runtime.proportional_originals)
 
     async def test_add_eight_then_twenty_same_registry_controls_all(self):
         await self.command("settings", {"relay": "switch.boiler", "confirm_seconds": 0, "minimum_off": 0})
@@ -356,20 +408,24 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.command("save_room", {"entity": "climate.room_0", "name": "Room"})
         room_id = self.runtime.data["rooms"][0]["id"]
         self.runtime.learning[room_id] = [[1000, 18.0, True, 5.0]]
+        self.runtime.proportional_learning[room_id] = [[1000, 18.0, 5.0, 20.0, .5, True]]
         self.runtime.native_confirmed[room_id] = {"topic": "zigbee2mqtt/Room", "program": {}}
         self.runtime.native_programs[room_id] = {"weekly_schedule_monday": "00:00/17"}
         self.runtime.store.fail = True
         with self.assertRaises(OSError):
             await self.command("reset_learning", {"id": room_id})
         self.assertIn(room_id, self.runtime.learning)
+        self.assertIn(room_id, self.runtime.proportional_learning)
         self.assertIn(room_id, self.runtime.native_confirmed)
         self.runtime.store.fail = False
         await self.command("reset_learning", {"id": room_id})
         self.assertNotIn(room_id, self.runtime.learning)
+        self.assertNotIn(room_id, self.runtime.proportional_learning)
         self.assertNotIn(room_id, self.runtime.native_confirmed)
         self.assertNotIn(room_id, self.runtime.native_programs)
         self.assertEqual(self.runtime.native_sync_history[room_id][-1]["status"], "requested")
         self.assertNotIn(room_id, self.runtime.store.value["learning"])
+        self.assertNotIn(room_id, self.runtime.store.value["proportional_learning"])
         self.assertNotIn(room_id, self.runtime.store.value["native_confirmed"])
 
     async def test_native_resync_requires_return_to_planning(self):
