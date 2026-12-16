@@ -23,6 +23,7 @@ from .learning import add_sample, estimate_minutes, upcoming_blocks
 from .mqtt_topics import bridge_devices, discover_topic
 from .native_schedule import compile_week
 from .usage import advance
+from .proportional import Controller, valid
 
 DOMAIN = "ma_maison_chauffage"
 SIGNAL = DOMAIN + "_updated"
@@ -77,6 +78,10 @@ class HeatingRuntime:
         self.house_name = house_name
         self.store = Store(hass, 1, DOMAIN + "." + entry_id, atomic_writes=True)
         self.override_history = {}
+        self.opening_limits = {}
+        self.controllers = {}
+        self.opening_sent = {}
+        self.restore_sent = {}
         self.data = initial_data()
         self.memory = {}
         self.learning = {}
@@ -129,6 +134,7 @@ class HeatingRuntime:
         saved = await self.store.async_load()
         if saved:
             self.override_history = saved.get("override_history", {})
+            self.opening_limits = saved.get("opening_limits", {})
             self.data = saved["configuration"]
             self.memory = saved.get("memory", {})
             self.learning = saved.get("learning", {})
@@ -154,6 +160,7 @@ class HeatingRuntime:
         """Build the complete durable state for both regular and transactional saves."""
         return {
             "override_history": deepcopy(getattr(self, "override_history", {})),
+            "opening_limits": deepcopy(getattr(self, "opening_limits", {})),
             "configuration": deepcopy(self.data if configuration is None else configuration),
             "memory": deepcopy(self.memory),
             "learning": deepcopy(self.learning if learning is None else learning),
@@ -800,6 +807,7 @@ class HeatingRuntime:
                 except Exception:
                     _LOGGER.exception("Impossible de demander l’arrêt du relais avant déchargement")
                     return False
+            await self.restore_openings(set())
             self.started = False
             for task in self.tasks.values():
                 task.cancel()
@@ -1309,6 +1317,76 @@ class HeatingRuntime:
                     _LOGGER.exception("La demande d’arrêt de secours a échoué")
             self.publish()
 
+    async def write_opening(self, topic, percent):
+        await self.service("mqtt", "publish", {
+            "topic": topic + "/set", "qos": 1, "retain": False,
+            "payload": json.dumps({"heating_valve_position": percent})})
+
+    async def restore_openings(self, keep):
+        """Release only parameters previously changed by this coordinator."""
+        for topic in set(getattr(self, "controllers", {})) - keep:
+            self.controllers.pop(topic, None)
+        for topic, maximum in list(getattr(self, "opening_limits", {}).items()):
+            if topic in keep:
+                continue
+            now = time.time()
+            if now - self.restore_sent.get(topic, -1000) < 60:
+                continue
+            # Only restore to an identified TRV, including after a bridge restart.
+            if not self.native_topic({"id": "", "running_state_topic": topic}):
+                continue
+            self.restore_sent[topic] = now
+            try:
+                await self.write_opening(topic, maximum)
+            except Exception:
+                _LOGGER.exception("Restauration de l’ouverture impossible pour %s", topic)
+                continue
+            self.restore_sent.pop(topic, None)
+            self.opening_sent.pop(topic, None)
+            del self.opening_limits[topic]
+            # Never mistake an old reduced opening for the original ceiling.
+            self.mqtt_payloads.get(topic, {}).pop("heating_valve_position", None)
+            await self.persist()
+
+    async def regulate_opening(self, room, row, now, keep):
+        topic = self.native_topic(room)
+        if not topic:
+            return "Standard · TRV-ZBT non identifiée"
+        report = self.mqtt_payloads.get(topic, {})
+        current = report.get("heating_valve_position")
+        idle = report.get("idle_valve_position")
+        if not valid(current) or not 1 <= current <= 100 or not valid(idle):
+            return "Standard · positions Zigbee2MQTT manquantes ou invalides"
+        if idle != 0:
+            return "Standard · régler l’ouverture au repos à 0 % sur la vanne"
+        if (row["fault"] or row["paused"] or not valid(row["target"])
+                or not valid(row["current_temperature"]) or not -10 <= row["current_temperature"] <= 50):
+            return "Régulation suspendue"
+        keep.add(topic)
+        row["heating_opening"] = current
+        if row["heat_inhibited"]:
+            self.controllers.pop(topic, None)
+            return "Demande chaudière suspendue"
+        if row["hvac_action"] != "heating":
+            self.controllers.pop(topic, None)
+            return "Au repos · 0 %" if row["hvac_action"] == "idle" else "Régulation suspendue"
+        maximum = self.opening_limits.get(topic, current)
+        controller = self.controllers.setdefault(topic, Controller())
+        goal = controller.update(row["target"], row["current_temperature"], now, maximum)
+        if current == goal:
+            return f"En chauffe · réglage confirmé à {goal} %"
+        if now - self.opening_sent.get(topic, -1000) >= 60:
+            if topic not in self.opening_limits:
+                self.opening_limits[topic] = maximum
+                try:
+                    await self.persist()
+                except Exception:
+                    del self.opening_limits[topic]
+                    raise
+            self.opening_sent[topic] = now
+            await self.write_opening(topic, goal)
+        return f"Objectif {goal} % · réglage lu {current} %"
+
     async def control_tick(self):
         if not self.started or self.lock.locked():
             return
@@ -1484,6 +1562,15 @@ class HeatingRuntime:
                     faults.append("Commande relais impossible : " + str(exc))
             if actual != memory["desired"] and memory["attempts"] >= 3 and now - memory["last_attempt"] >= 15:
                 faults.append("Relais non confirmé après trois tentatives. Vérifier puis cliquer Réessayer.")
+            keep = set()
+            for room, row in zip(self.data["rooms"], rows):
+                if room.get("regulation") == "pid" and s["enabled"]:
+                    try:
+                        row["regulation_status"] = await self.regulate_opening(room, row, now, keep)
+                    except Exception:
+                        _LOGGER.exception("Échec du réglage proportionnel pour %s", room["entity"])
+                        row["regulation_status"] = "Échec de la commande d’ouverture"
+            await self.restore_openings(keep)
             old_targets = {r["id"]: r.get("target") for r in self.status.get("rooms", [])}
             for row in rows:
                 old_target = old_targets.get(row["id"])

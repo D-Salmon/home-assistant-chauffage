@@ -1,6 +1,18 @@
 # Ma maison — Chauffage Home Assistant
 
-**Version 4.2.11 · Journal des dérogations et filtrage des consignes automatiques**
+**Version 4.3.0 · Régulation proportionnelle par pièce**
+
+## Essayer la régulation proportionnelle
+
+Dans **Pièces → Modifier → Régulation du radiateur**, choisissez **Proportionnelle · PID expérimental** et enregistrez. Les autres pièces restent en mode standard. Commencez par une seule pièce, de préférence avec une sonde externe. La fiche de la pièce indique le réglage lu ou le motif du retour au fonctionnement standard.
+
+Le module nécessite une [SONOFF TRV-ZBT](https://www.zigbee2mqtt.io/devices/TRV-ZBT.html) identifiée par Zigbee2MQTT, une ouverture de chauffe comprise entre 1 et 100 % et une ouverture au repos déjà à 0 %. Laissez ce module seul commander le réglage d’ouverture. Le planning, les dérogations et la demande de chaudière restent gérés comme auparavant.
+
+Le PID utilise l’écart à la consigne, son cumul et la vitesse d’évolution de la température. Il ajuste uniquement `heating_valve_position` pendant la chauffe, au plus une fois par minute, par pas de 5 points. Le plafond est la valeur initiale, le minimum est 15 % ou le plafond s’il est inférieur. Ces paramètres fixes sont expérimentaux. La vanne garde son thermostat et ferme au repos. Le pourcentage indique un réglage, sans mesure du débit ni de la position réelle du moteur.
+
+Pour revenir en arrière, choisissez **Standard**. Le module demande le rétablissement de l’ouverture de chauffe initiale. Vérifiez cette valeur dans Zigbee2MQTT, notamment après une coupure de communication ou avant de retirer la vanne. En cas d’arrêt brutal de Home Assistant, la dernière ouverture de chauffe envoyée peut subsister.
+
+Cette implémentation indépendante s’inspire du [PID de Better Thermostat](https://github.com/KartoffelToby/better_thermostat/blob/2.0.1/docs/Configuration/algorithms.md). Elle n’utilise ni auto-réglage ni pilotage forcé de l’ouverture au repos.
 
 Une intégration locale conserve une seule liste de pièces pour l’affichage, les consignes et la coordination chaudière. Le nombre de vannes n’est plus fixé à huit. Interface mobile inspirée de Home + Control pour des TRV Zigbee2MQTT et un relais chaudière à contact sec.
 

@@ -70,7 +70,8 @@ def change(data, operation, payload, now):
     rooms, settings = new["rooms"], new["settings"]
     if operation == "save_room":
         allowed = {"id", "name", "entity", "temperatures", "custom_temperatures", "mode", "last_seen", "pause_entity",
-                   "external_temperature_sensor", "external_temperature_input", "running_state_topic", "resume_override"}
+                   "external_temperature_sensor", "external_temperature_input", "running_state_topic", "resume_override",
+                   "regulation"}
         if set(payload) - allowed:
             raise ValueError("Champ de pièce inconnu.")
         resume_override = payload.get("resume_override", False)
@@ -86,6 +87,8 @@ def change(data, operation, payload, now):
         }
         room.update({key: value for key, value in payload.items() if key not in ("resume_override", "custom_temperatures")})
         room["name"] = label(room.get("name"))
+        if room.get("regulation", "standard") not in ("standard", "pid"):
+            raise ValueError("Régulation inconnue.")
         room["entity"] = entity_id(room.get("entity"), "climate")
         room["last_seen"] = entity_id(room["last_seen"], "sensor", optional=True)
         topic = room.get("running_state_topic", "")

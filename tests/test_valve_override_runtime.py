@@ -59,6 +59,69 @@ def complete(coroutine):
 
 
 class ValveOverrideRuntimeTests(unittest.TestCase):
+    def test_pid_opening_limits_and_derivative(self):
+        pid = runtime_module.Controller()
+        self.assertEqual(pid.update(21, 17, 1000, 85), 85)
+        self.assertEqual(pid.update(21, 17, 1060, 85), 85)
+        self.assertEqual(pid.integral, 0)
+        self.assertEqual(pid.update(21, 20, 1070, 85), 85)
+        self.assertLess(pid.update(21, 20, 1120, 85), 60)
+        self.assertEqual(pid.update(19, 20, 1121, 85), 15)
+        self.assertEqual(pid.update(21, 19, 1122, 10), 10)
+
+    def test_pid_per_room(self):
+        data = runtime_module.change(self.runtime.data, "save_room",
+                                     {"id": self.room_id, "regulation": "pid"}, 1000)
+        self.assertEqual(data["rooms"][0]["regulation"], "pid")
+        with self.assertRaises(ValueError):
+            runtime_module.change(data, "save_room", {"id": self.room_id, "regulation": "other"}, 1000)
+
+    def test_pid_real_tick_and_release(self):
+        r = self.runtime
+        room = r.data["rooms"][0]
+        topic = "zigbee2mqtt/test"
+        r.discovered_topics[self.room_id] = topic
+        r.bridge_models = {"zigbee2mqtt/bridge/devices": {"test": "TRV-ZBT"}}
+        report = {"heating_valve_position": 90, "idle_valve_position": 0}
+        r.mqtt_payloads[topic] = report
+        r.opening_limits, r.controllers, r.opening_sent, r.restore_sent = {}, {}, {}, {}
+        r.service = AsyncMock()
+        r.last_notice = ""
+        attrs = {"temperature": 20, "current_temperature": 19, "hvac_action": "heating"}
+        r.snapshot = lambda entity: {
+            "climate.chambre": {"state": "heat", "attributes": attrs},
+            "switch.boiler": {"state": "off", "attributes": {}}}.get(entity)
+
+        def tick(now):
+            with patch.object(runtime_module.time, "time", return_value=now), patch.object(
+                    runtime_module, "estimate_minutes", return_value=(30, 0)), patch.object(
+                    runtime_module, "add_sample", return_value=([], False)):
+                complete(r.control_tick())
+            return [call.args[2] for call in r.service.await_args_list if call.args[0] == "mqtt"]
+
+        self.assertEqual(tick(1100), [])
+        room["regulation"] = "pid"
+        report["idle_valve_position"] = 10
+        self.assertEqual(tick(1101), [])
+        report["idle_valve_position"] = 0
+        r.bridge_models["zigbee2mqtt/bridge/devices"]["test"] = "other"
+        self.assertEqual(tick(1102), [])
+        r.bridge_models["zigbee2mqtt/bridge/devices"]["test"] = "TRV-ZBT"
+        commands = tick(1103)
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(commands[0]["topic"], topic + "/set")
+        self.assertEqual(runtime_module.json.loads(commands[0]["payload"]), {"heating_valve_position": 60})
+        self.assertEqual(r.store.async_save.await_args.args[0]["opening_limits"], {topic: 90})
+        self.assertEqual(len(tick(1104)), 1)
+        report["heating_valve_position"] = 60
+        attrs["hvac_action"] = "idle"
+        self.assertEqual(len(tick(1170)), 1)
+        self.assertEqual(r.status["heating_count"], 0)
+        room["regulation"] = "standard"
+        commands = tick(1171)
+        self.assertEqual(runtime_module.json.loads(commands[-1]["payload"]), {"heating_valve_position": 90})
+        self.assertFalse(r.opening_limits)
+
     def setUp(self):
         data = runtime_module.initial_data()
         data["settings"].update(enabled=True, relay="switch.boiler")
