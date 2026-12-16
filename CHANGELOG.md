@@ -1,5 +1,9 @@
 # Historique
 
+## 4.3.3 — 16 décembre 2026
+
+- La vérification des programmes ignore les créneaux identiques consécutifs renvoyés par les vannes. Les changements d’heure ou de température restent détectés.
+
 ## 4.3.2 — 16 décembre 2026
 
 - Suppression de l’anticipation d’arrêt dans toutes les pièces et dans les programmes des vannes. Les baisses de consigne suivent le planning.

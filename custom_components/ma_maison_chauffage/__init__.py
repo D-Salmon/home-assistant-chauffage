@@ -750,8 +750,17 @@ class HeatingRuntime:
 
     @staticmethod
     def same_native_day(reported, expected):
+        """Ignore repeated slots reported by valves with fixed-size schedules."""
+        def parse(text):
+            entries = []
+            for part in text.split():
+                stamp, value = part.split("/")
+                entry = (stamp, float(value))
+                if not entries or entries[-1] != entry:
+                    entries.append(entry)
+            return entries
+
         try:
-            parse = lambda text: [(stamp, float(value)) for stamp, value in (part.split("/") for part in text.split())]
             return isinstance(reported, str) and parse(reported) == parse(expected)
         except (ValueError, TypeError):
             return False

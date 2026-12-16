@@ -459,6 +459,16 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.assertFalse(self.runtime.native_transition_matches(room["id"], 22, 1101))
         self.assertTrue(self.runtime.same_native_day("00:00/17.0 06:30/21.0", "00:00/17 06:30/21"))
 
+    def test_native_day_ignores_only_identical_consecutive_entries(self):
+        same = self.runtime.same_native_day
+        day = "00:00/18 07:35/21 23:30/18"
+        self.assertTrue(same(day + " 23:30/18.0" * 9, day))
+        self.assertTrue(same("00:00/18 07:35/21 07:35/21 23:30/18", day))
+        for extra in ("23:30/17", "23:31/18", "07:35/21", "invalid"):
+            self.assertFalse(same(day + " " + extra, day))
+        self.assertFalse(same("00:00/18 07:35/21", day))
+        self.assertFalse(same(None, day))
+
     def test_timeline_health_battery_and_program_differences(self):
         room = self.runtime.data["rooms"][0]
         topic = "zigbee2mqtt/Vanne Valentine"
