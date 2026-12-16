@@ -1,5 +1,11 @@
 # Historique
 
+## 4.3.2 — 16 décembre 2026
+
+- Suppression de l’anticipation d’arrêt dans toutes les pièces et dans les programmes des vannes. Les baisses de consigne suivent le planning.
+- Conservation de l’anticipation du démarrage et des mesures déjà acquises.
+- Deux choix visibles dans « Régulation du radiateur », avec une aide « ? » pour la compatibilité et le choix de la sonde.
+
 ## 4.3.1 — 16 décembre 2026
 
 - Choix par pièce entre la régulation standard par défaut et un PID expérimental pour SONOFF TRV-ZBT via Zigbee2MQTT.

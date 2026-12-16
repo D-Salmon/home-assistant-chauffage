@@ -4,7 +4,7 @@ import { Window } from 'happy-dom';
 
 const window = new Window({url:'http://ha.test'});
 const clone=x=>JSON.parse(JSON.stringify(x));
-let model={revision:0,rooms:[],settings:{enabled:false,absent:false,relay:'switch.boiler',schedules:[],active_schedule:'',confirm_seconds:30,stop_seconds:30,minimum_off:180,freshness_minutes:120,native_schedule_enabled:false,anticipation_enabled:true,anticipation_cooling_enabled:true,anticipation_window_days:14,outdoor_sensor:'',temperature_sets:{},house_name:'Ma maison'}};
+let model={revision:0,rooms:[],settings:{enabled:false,absent:false,relay:'switch.boiler',schedules:[],active_schedule:'',confirm_seconds:30,stop_seconds:30,minimum_off:180,freshness_minutes:120,native_schedule_enabled:false,anticipation_enabled:true,anticipation_window_days:14,outdoor_sensor:'',temperature_sets:{},house_name:'Ma maison'}};
 let calls=[];
 const liveStatus={};
 function states(){
@@ -61,12 +61,15 @@ input('#external-temperature-sensor','sensor.outdoor');assert.equal(q('#external
 assert.equal(q('#external-temperature-field .help').open,false);
 input('#external-temperature-input','number.valve_0_external_temperature_input');
 input('#external-temperature-sensor','');assert.equal(q('#external-temperature-field').hidden,true);assert.equal(q('#external-temperature-input').value,'');
-assert.equal(q('#regulation').value,'standard');input('#regulation','pid');input('#room-name','Chambre enfant');input('#room-entity','climate.valve_0');
+assert.equal(q('.room-regulation .help summary').textContent,'?');
+assert.equal(q('.room-regulation .help').open,false);
+assert.match(q('.room-regulation .hint').textContent,/TRV-ZBT/);
+assert.ok(q('#reg-standard').checked);q('#reg-pid').click();input('#room-name','Chambre enfant');input('#room-entity','climate.valve_0');
 submit('#room-form');await settle();
 assert.equal(model.rooms.length,1);assert.equal(model.rooms[0].regulation,'pid');assert.equal(model.rooms[0].temperatures.absent,14);assert.equal(model.rooms[0].mode,'planning');
 assert.equal(card.view,'home');assert.equal(all('[data-room]').length,1);
 assert.equal(q('.control-badge').textContent.trim(),'Manuel');
-liveStatus[model.rooms[0].id]={override_history:[{at:1700000000,old:19,new:22,source:'valve',until:1700010800}],native_schedule:'active',anticipation_minutes:45,anticipation_cool_minutes:30,learning_samples:7,learning_cool_samples:4,next_transition_at:Date.now()/1000+3600,next_transition_target:20,native_next_at:Date.now()/1000+900,native_next_target:20,native_program:{weekly_schedule_monday:'00:00/17 06:15/20'},native_differences:['mardi'],native_sync_history:[{at:Date.now()/1000-60,status:'attempt',message:'Envoi du programme, tentative 1.'},{at:Date.now()/1000,status:'success',message:'Programme confirmé.'}],timeline:[{at:Date.now()/1000,target:17,profile:'Éco',source:'native'},{at:Date.now()/1000+3600,target:20,profile:'Confort',source:'native'}],health:[{severity:'warning',message:'Batterie faible : 18 %'}],battery:18};
+liveStatus[model.rooms[0].id]={override_history:[{at:1700000000,old:19,new:22,source:'valve',until:1700010800}],native_schedule:'active',anticipation_minutes:45,learning_samples:7,next_transition_at:Date.now()/1000+3600,next_transition_target:20,native_next_at:Date.now()/1000+900,native_next_target:20,native_program:{weekly_schedule_monday:'00:00/17 06:15/20'},native_differences:['mardi'],native_sync_history:[{at:Date.now()/1000-60,status:'attempt',message:'Envoi du programme, tentative 1.'},{at:Date.now()/1000,status:'success',message:'Programme confirmé.'}],timeline:[{at:Date.now()/1000,target:17,profile:'Éco',source:'native'},{at:Date.now()/1000+3600,target:20,profile:'Confort',source:'native'}],health:[{severity:'warning',message:'Batterie faible : 18 %'}],battery:18};
 hass.states=states();card.hass=hass;
 assert.equal(q('.control-badge').textContent.trim(),'Auto');
 model.rooms[0].pause_entity='binary_sensor.window';liveStatus[model.rooms[0].id].paused=true;hass.states=states();card.hass=hass;
@@ -99,7 +102,7 @@ assert.match(q('.room-diagnostics').textContent,/52 min/);
 q('[data-reset-learning]').click();assert.match(q('[data-reset-learning]').textContent,/Confirmer/);q('[data-reset-learning]').click();await settle();assert.equal(calls.at(-1).operation,'reset_learning');
 assert.equal(all('#absent').length,0);
 q('#resume').click();await settle();assert.equal(calls.at(-1).operation,'resume');assert.equal(calls.at(-1).payload.mode,'planning');
-q('[data-nav="manage"]').click();q('[data-edit]').click();assert.equal(all('#mode').length,0);assert.equal(q('#regulation').value,'pid');input('#regulation','standard');submit('#room-form');await settle();assert.equal(model.rooms[0].regulation,'standard');await settle();assert.equal(model.rooms[0].temperatures.eco,17);assert.equal(card.view,'home');
+q('[data-nav="manage"]').click();q('[data-edit]').click();assert.equal(all('#mode').length,0);assert.ok(q('#reg-pid').checked);q('#reg-standard').click();submit('#room-form');await settle();assert.equal(model.rooms[0].regulation,'standard');await settle();assert.equal(model.rooms[0].temperatures.eco,17);assert.equal(card.view,'home');
 model.settings.native_schedule_enabled=true;hass.states=states();card.hass=hass;q('[data-nav="manage"]').click();
 assert(q('.health-panel'));
 assert.match(q('.valve-diagnostics').textContent,/Horaire envoyé à la vanne/);
@@ -165,10 +168,10 @@ model.settings.outdoor_sensor='sensor.outdoor';hass.states=states();card.hass=ha
 q('[data-nav="settings"]').click();assert.equal(q('#native-schedule-title').textContent,'Planning dans les vannes activé');
 assert.equal(q('.outdoor-setting-value strong').textContent,'8,5 °C');
 assert.equal(q('.outdoor-setting-value small').textContent,'Extérieur');
-assert.equal(q('#card-version').textContent,'4.3.1');
+assert.equal(q('#card-version').textContent,'4.3.2');
 q('#native-schedule-enabled').checked=false;q('#native-schedule-enabled').dispatchEvent(new window.Event('change',{bubbles:true}));assert.equal(q('#native-schedule-title').textContent,'Planning dans les vannes désactivé');
 q('#native-schedule-enabled').checked=true;q('#native-schedule-enabled').dispatchEvent(new window.Event('change',{bubbles:true}));assert.equal(q('#native-schedule-title').textContent,'Planning dans les vannes activé');
-assert.equal(q('#anticipation-cooling-enabled').checked,true);q('#schedules option').selected=true;
+assert.equal(all('#anticipation-cooling-enabled').length,0);q('#schedules option').selected=true;
 submit('#settings-form');await settle();assert.equal(model.settings.active_schedule,'schedule.week');
 assert.equal(card.view,'home');
 q('#absent').click();await settle();assert.equal(model.settings.absent,true);

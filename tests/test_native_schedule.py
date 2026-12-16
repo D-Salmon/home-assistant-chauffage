@@ -58,13 +58,13 @@ class NativeScheduleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "12 changements"):
             compiler(self.room, self.settings, data)
 
-    def test_early_start_and_stop_follow_room_learned_delays(self):
+    def test_only_start_moves_even_when_callback_returns_stop_lead(self):
         data = {"monday": [
             {"from": "07:00:00", "to": "22:00:00", "data": {"profil": "confort"}},
         ]}
         week = compiler(self.room, self.settings, data,
                         lambda old, new: 45 if new > old else 30)
-        self.assertEqual(week["weekly_schedule_monday"], "00:00/17 06:15/21 21:30/17")
+        self.assertEqual(week["weekly_schedule_monday"], "00:00/17 06:15/21 22:00/17")
 
     def test_early_start_crosses_midnight_and_week_boundary(self):
         data = {"monday": [
@@ -80,7 +80,7 @@ class NativeScheduleTests(unittest.TestCase):
             {"from": "07:00:00", "to": "07:30:00", "data": {"profil": "confort"}},
         ]}
         week = compiler(self.room, self.settings, data, lambda *_: 180)
-        self.assertEqual(week["weekly_schedule_monday"], "00:00/17 06:45/21 07:15/17")
+        self.assertEqual(week["weekly_schedule_monday"], "00:00/17 06:45/21 07:30/17")
 
 
 if __name__ == "__main__":

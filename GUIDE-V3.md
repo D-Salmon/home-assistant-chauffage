@@ -2,14 +2,14 @@
 
 L’intégration locale **Ma maison - Chauffage** conserve une seule liste de pièces, utilisée par l’affichage, les consignes et la commande chaudière. Ajouter, renommer ou retirer une vanne ne nécessite plus de YAML, d’assistants supplémentaires ni de redémarrage HA.
 
-## Installation avec HACS — version 4.3.1
+## Installation avec HACS — version 4.3.2
 
 Prérequis : Home Assistant **2025.7 ou ultérieur**, HACS installé et configuré, compte administrateur HA. Sur Home Assistant OS, si HACS n’est pas encore présent, suivre son [installation officielle, onglet OS/Supervised](https://www.hacs.dev/docs/use/download/download/), puis sa [configuration initiale](https://www.hacs.dev/docs/use/configuration/basic/).
 
 1. [Ouvrir ce dépôt dans HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=D-Salmon&repository=home-assistant-chauffage&category=integration). Si nécessaire, renseigner l’adresse de votre Home Assistant. Autre chemin : **HACS → ⋮ → Dépôts personnalisés**, URL `https://github.com/D-Salmon/home-assistant-chauffage`, type **Intégration**, puis Ajouter.
-2. Ouvrir **Ma maison - Chauffage** dans HACS et télécharger la version **4.3.1** ou une version ultérieure. Le dépôt est ajouté comme dépôt personnalisé ; il n’est pas dans le catalogue par défaut.
+2. Ouvrir **Ma maison - Chauffage** dans HACS et télécharger la version **4.3.2** ou une version ultérieure. Le dépôt est ajouté comme dépôt personnalisé ; il n’est pas dans le catalogue par défaut.
 3. **Redémarrer Home Assistant**. Ouvrir **Paramètres → Appareils et services → Ajouter une intégration → Ma maison - Chauffage**. Une seule maison est prise en charge ; le chauffage démarre désactivé.
-4. La ressource JavaScript est ajoutée automatiquement au démarrage en mode de ressources Lovelace stockées. Vérifier si besoin dans **Paramètres → Tableaux de bord → ⋮ → Ressources** qu’une seule entrée `/ma-maison-chauffage-assets/bootstrap-v3.js?v=4.3.1` de type **Module JavaScript** est présente.
+4. La ressource JavaScript est ajoutée automatiquement au démarrage en mode de ressources Lovelace stockées. Vérifier si besoin dans **Paramètres → Tableaux de bord → ⋮ → Ressources** qu’une seule entrée `/ma-maison-chauffage-assets/bootstrap-v3.js?v=4.3.2` de type **Module JavaScript** est présente.
 5. Recharger complètement le navigateur. Modifier un tableau de bord, choisir **Ajouter une carte → Manuel**, puis saisir `type: custom:ma-maison-chauffage-card`. La carte peut aussi apparaître dans la liste après l’ajout de la ressource.
 6. Créer les assistants **Planning** souhaités dans **Paramètres → Appareils et services → Entrées → Créer une entrée → Planning** (le libellé peut être « Assistants » selon la traduction). Par exemple : Habituel et Vacances. Un programme contient une semaine complète, avec des horaires différentes en semaine et le week-end.
 7. Dans **Réglages** de la carte, choisir le relais chaudière et ces assistants Planning. Enregistrer en laissant **Chauffage autorisé** décoché.
@@ -84,7 +84,7 @@ Les horaires du programme actif sont communs aux pièces en mode Planning ; chac
 
 ### Anticipation adaptative
 
-Dans **Réglages**, activer **Anticipation adaptative** et choisir une fenêtre d’apprentissage de 7 ou 14 jours. L’option **Arrêt anticipé** peut être désactivée indépendamment. Chaque vanne apprend séparément les vitesses de montée et de baisse de température ; le profil de la prochaine plage est appliqué en avance selon l’estimation. Une transition vers un profil plus frais peut donc couper la chauffe avant l’heure lorsque l’arrêt anticipé est activé. Sans historique exploitable, l’estimation démarre avec une marge prudente de 30 minutes.
+Dans **Réglages**, activez l’anticipation du démarrage et choisissez 7 ou 14 jours d’apprentissage. Seules les hausses de consigne sont avancées. Les baisses ont lieu aux heures prévues, en mode standard comme en PID.
 
 Le haut de la page **Réglages** affiche la version du fichier de carte réellement chargé. Lorsqu’une entité de température extérieure est sélectionnée, sa valeur et son nom y sont également affichés ; une entité configurée mais indisponible reste visible avec l’état « Indisponible ».
 
@@ -92,7 +92,7 @@ Une dérogation active suspend volontairement l’envoi du planning natif pour p
 
 Une ou deux vitesses valides ne modifient pas encore cette marge. De trois à cinq mesures, l’estimation apprise est mélangée progressivement à la valeur par défaut. À partir de six mesures comparables, la médiane apprise est utilisée complètement. La fiche de la pièce affiche les durées, le niveau **En apprentissage / Partiel / Fiable**, le prochain horaire HA et l’horaire anticipé envoyé à la vanne.
 
-Les mesures sont ajoutées environ toutes les cinq minutes tant que **Chauffage autorisé** est activé, y compris pendant les phases où le relais est momentanément arrêté afin d’apprendre le refroidissement. Désactiver le chauffage suspend l’apprentissage, mais conserve les données. Les échantillons expirent au fil de la fenêtre glissante. Une nouvelle pièce commence sans historique ; remplacer sa vanne efface l’ancien apprentissage. Les vitesses observées sont pondérées continûment selon leur récence, la proximité de la température extérieure, la température intérieure de départ et l’écart de consigne. Les anciennes données restent compatibles ; les nouvelles mémorisent aussi la consigne active. Après au moins trois passages de chauffe à arrêt, le calcul d’arrêt ajoute le délai avant le maximum de température et le dépassement produit par le radiateur encore chaud. Cette fonction est une estimation locale, pas l’apprentissage propriétaire de Netatmo ; le résultat doit être ajusté à l’usage réel.
+Les mesures sont enregistrées environ toutes les cinq minutes quand le chauffage est autorisé. Le calcul du temps de montée privilégie les périodes de chauffe récentes dans des conditions comparables. L’historique est conservé après la mise à jour.
 
 ### Planning enregistré dans les vannes
 

@@ -29,43 +29,6 @@ def _observation_weight(at, now, window_days, weather, outdoor, indoor, current,
     return weight
 
 
-def _residual_heat(recent, now, window_days, outdoor):
-    """Learn the delay and overshoot that remain after a valve stops heating."""
-    episodes = []
-    for index in range(1, len(recent)):
-        previous, stopped = recent[index - 1], recent[index]
-        if len(previous) < 3 or len(stopped) < 3 or not previous[2] or stopped[2]:
-            continue
-        try:
-            stopped_at, base = stopped[:2]
-            peak, peak_at = float(base), stopped_at
-        except (TypeError, ValueError):
-            continue
-        observed = False
-        for item in recent[index + 1:]:
-            try:
-                stamp, value, heating = item[:3]
-                value = float(value)
-            except (TypeError, ValueError):
-                break
-            if heating or stamp - stopped_at > 5400:
-                break
-            observed = True
-            if value > peak:
-                peak, peak_at = value, stamp
-        if not observed:
-            continue
-        weather = stopped[3] if len(stopped) >= 4 and _number(stopped[3]) else None
-        weight = _observation_weight(stopped_at, now, window_days, weather, outdoor,
-                                     peak, None, None, None)
-        episodes.append(((peak_at - stopped_at) / 60, max(0, peak - float(base)), weight))
-    if len(episodes) < 3:
-        return 0, 0, len(episodes)
-    delay = _weighted_median((item[0], item[2]) for item in episodes)
-    overshoot = _weighted_median((item[1], item[2]) for item in episodes)
-    return delay, overshoot, len(episodes)
-
-
 def add_sample(samples, now, temperature, heating, window_days, outdoor=None, target=None):
     """Keep one temperature observation per five-minute bucket for a rolling window."""
     cutoff = now - window_days * 86400
@@ -77,7 +40,7 @@ def add_sample(samples, now, temperature, heating, window_days, outdoor=None, ta
     return kept, True
 
 
-def estimate_minutes(samples, current, target, now, window_days, warming, outdoor=None, fallback=30):
+def estimate_minutes(samples, current, target, now, window_days, outdoor=None, fallback=30):
     """Estimate warm-up or cool-down duration from matching recent room observations."""
     cutoff = now - window_days * 86400
     recent = [item for item in samples if cutoff <= item[0] <= now]
@@ -92,9 +55,9 @@ def estimate_minutes(samples, current, target, now, window_days, warming, outdoo
             continue
         minutes = (t1 - t0) / 60
         rate = (v1 - v0) / minutes if minutes > 0 else 0
-        matching_mode = len(prev) >= 3 and len(item) >= 3 and bool(prev[2]) == warming and bool(item[2]) == warming
+        matching_mode = len(prev) >= 3 and len(item) >= 3 and bool(prev[2]) and bool(item[2])
         weather = (prev[3], item[3]) if len(prev) >= 4 and len(item) >= 4 else (None, None)
-        if 5 <= minutes <= 90 and matching_mode and ((warming and 0.005 <= rate <= 0.12) or (not warming and -0.12 <= rate <= -0.005)):
+        if 5 <= minutes <= 90 and matching_mode and 0.005 <= rate <= 0.12:
             average_weather = sum(weather) / 2 if all(_number(value) for value in weather) else None
             indoor = (v0 + v1) / 2
             targets = (prev[4], item[4]) if len(prev) >= 5 and len(item) >= 5 else (None, None)
@@ -102,20 +65,16 @@ def estimate_minutes(samples, current, target, now, window_days, warming, outdoo
             sample_gap = abs(sample_target - indoor) if _number(sample_target) else None
             weight = _observation_weight(t1, now, window_days, average_weather, outdoor,
                                          indoor, current, sample_gap, requested_gap)
-            rates.append((rate if warming else -rate, weight))
+            rates.append((rate, weight))
     if not _number(current):
         return fallback, len(rates)
-    if (warming and target <= current) or (not warming and target >= current):
+    if target <= current:
         return 0, len(rates)
     if not rates:
         return fallback, 0
     rate = _weighted_median(rates)
     gap = abs(target - current)
     learned = gap / rate
-    if not warming:
-        residual_delay, residual_overshoot, residual_count = _residual_heat(recent, now, window_days, outdoor)
-        if residual_count >= 3:
-            learned = residual_delay + (gap + residual_overshoot) / rate
     count = len(rates)
     # Do not let one unusual observation move a whole weekly program. Keep the
     # documented 30-minute default until three matching rates exist, then blend

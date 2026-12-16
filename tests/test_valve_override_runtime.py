@@ -431,10 +431,10 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
             room["entity"]: {"state": "heat", "attributes": {"current_temperature": 18}},
             "sensor.chambre": {"state": "22.1", "attributes": {"unit_of_measurement": "°C"}},
         }.get(entity)
-        with patch.object(runtime_module, "upcoming_blocks", return_value=[(1120, "eco")]), patch.object(
+        with patch.object(runtime_module, "upcoming_blocks", return_value=[(1120, "confort")]), patch.object(
             runtime_module, "estimate_minutes", return_value=(35, 2)
         ) as estimate:
-            self.runtime.anticipated_target(room, self.runtime.data["settings"], 20, "confort", 1100)
+            self.runtime.anticipated_target(room, self.runtime.data["settings"], 17, "eco", 1100)
         self.assertEqual(estimate.call_args.args[1], 22.1)
 
     def test_native_schedule_waits_for_seven_reported_days(self):
@@ -566,8 +566,8 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         r = self.runtime
         r.data["rooms"][0]["override"] = None
         row = r.status["rooms"][0]
-        row.update(target=18, planning_target=21, profile="anticipation arrêt")
-        r.sent_setpoints[self.room_id] = [(18, 1000)]
+        row.update(target=21, planning_target=18, profile="anticipation chauffe")
+        r.sent_setpoints[self.room_id] = [(21, 1000)]
         for value in (18, 21, 22):
             r.snapshot = lambda entity: {"state": "heat", "attributes": {"temperature": value}}
             with patch.object(runtime_module.time, "time", return_value=1121):
@@ -722,10 +722,10 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.runtime.data["settings"].update(native_schedule_enabled=True, anticipation_enabled=True)
         self.runtime.snapshot = lambda *_: None
         self.runtime.service = AsyncMock()
-        with patch.object(runtime_module, "estimate_minutes", side_effect=lambda *args: (45 if args[5] else 30, 3)):
+        with patch.object(runtime_module, "estimate_minutes", return_value=(45, 3)):
             self.assertFalse(self.runtime.native_ready(room, self.runtime.data["settings"], 1100))
         program = self.runtime.native_programs[room["id"]]
-        self.assertEqual(program["weekly_schedule_monday"], "00:00/17 06:15/20 21:30/17")
+        self.assertEqual(program["weekly_schedule_monday"], "00:00/17 06:15/20 22:00/17")
         complete(self.created.pop())
 
     def test_native_sync_retries_hourly_after_three_unconfirmed_writes(self):
@@ -834,7 +834,7 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
                                              active_schedule="schedule.classique")
         self.runtime.schedule_data = {}
         self.runtime.schedule_data_at = 23400
-        self.runtime.native_programs[room["id"]] = {"weekly_schedule_thursday": "00:00/17 06:15/20 21:30/17"}
+        self.runtime.native_programs[room["id"]] = {"weekly_schedule_thursday": "00:00/17 06:15/20 22:00/17"}
         self.runtime.native_ready = Mock(return_value=True)
         self.runtime.queue_native_auto = Mock()
         self.runtime.queue_setpoint = Mock()
@@ -915,7 +915,7 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
             result = self.runtime.anticipated_target(room, self.runtime.data["settings"], 17, "eco", 1100)
         self.assertEqual(result, (21, "anticipation chauffe"))
 
-    def test_planning_anticipates_cooling_to_eco(self):
+    def test_planning_waits_for_eco(self):
         room = self.runtime.data["rooms"][0]
         self.runtime.schedule_data = {}
         self.runtime.snapshot = lambda entity: {"state": "heat", "attributes": {"current_temperature": 20}} if entity == room["entity"] else None
@@ -923,12 +923,12 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
             runtime_module, "estimate_minutes", return_value=(35, 2)
         ) as estimate:
             result = self.runtime.anticipated_target(room, self.runtime.data["settings"], 20, "confort", 1100)
-        self.assertEqual(result, (17, "anticipation arrêt"))
-        self.assertFalse(estimate.call_args.args[5])
+        self.assertEqual(result, (20, "confort"))
+        estimate.assert_not_called()
 
-    def test_planning_can_leave_cooling_anticipation_disabled(self):
+    def test_legacy_option_cannot_advance_eco(self):
         room = self.runtime.data["rooms"][0]
-        self.runtime.data["settings"]["anticipation_cooling_enabled"] = False
+        self.runtime.data["settings"]["anticipation_cooling_enabled"] = True
         self.runtime.schedule_data = {}
         self.runtime.snapshot = lambda entity: {"state": "heat", "attributes": {"current_temperature": 20}} if entity == room["entity"] else None
         with patch.object(runtime_module, "upcoming_blocks", return_value=[(1120, "eco")]), patch.object(

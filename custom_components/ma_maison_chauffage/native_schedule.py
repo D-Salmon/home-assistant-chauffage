@@ -83,7 +83,7 @@ def compile_week(room, settings, schedule_data, lead_minutes=None):
             next_at = transitions[(index + 1) % len(transitions)][0]
             if index == len(transitions) - 1:
                 next_at += 7 * 1440
-            proposed = lead_minutes(previous_value, value)
+            proposed = lead_minutes(previous_value, value) if value > previous_value else 0
             lead = max(0, min(180, round(float(proposed) / 5) * 5))
             # Never reverse two neighbouring setpoint changes.
             lead = min(lead, max(0, (at - previous_at) // 2),

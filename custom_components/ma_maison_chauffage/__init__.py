@@ -141,6 +141,7 @@ class HeatingRuntime:
             self.usage = saved.get("usage", {"days": {}, "reset_at": None})
             self.native_confirmed = saved.get("native_confirmed", {})
             self.native_sync_history = saved.get("native_sync_history", {})
+        self.data["settings"].pop("anticipation_cooling_enabled", None)
         had_house_name = "house_name" in self.data["settings"]
         for key, value in initial_data()["settings"].items():
             self.data["settings"].setdefault(key, value)
@@ -326,7 +327,7 @@ class HeatingRuntime:
                    for k, v in (("next_transition_at", "next_transition_target"),
                                 ("native_next_at", "native_next_target"))):
                 return
-            if row.get("profile") in ("anticipation arrêt", "anticipation chauffe") and value == row.get("planning_target"):
+            if row.get("profile") == "anticipation chauffe" and value == row.get("planning_target"):
                 return
             previous, changed_at = self.previous_targets.get(room_id, (None, 0))
             if value == previous and now - changed_at < 600:
@@ -678,7 +679,7 @@ class HeatingRuntime:
         # MQTT reports and temperature samples must not rewrite a weekly program.
         source = json.dumps((settings.get("active_schedule"), self.schedule_data,
                              room["temperatures"], settings.get("temperature_sets", {}),
-                             settings.get("anticipation_enabled"), settings.get("anticipation_cooling_enabled"),
+                             settings.get("anticipation_enabled"),
                              settings.get("anticipation_window_days"),
                              datetime.fromtimestamp(now, zone).date().isoformat()),
                             sort_keys=True, default=str)
@@ -701,11 +702,8 @@ class HeatingRuntime:
                 def lead(previous, following):
                     key = (previous, following)
                     if key not in estimates:
-                        estimates[key] = (0 if following < previous and not settings.get("anticipation_cooling_enabled", True)
-                                          else estimate_minutes(samples, previous, following, now,
-                                                                settings["anticipation_window_days"],
-                                                                following > previous, outdoor)[0]
-                                          if previous != following else 0)
+                        estimates[key] = estimate_minutes(
+                            samples, previous, following, now, settings["anticipation_window_days"], outdoor)[0]
                     return estimates[key]
 
             program = self.native_programs.get(room["id"])
@@ -1102,13 +1100,9 @@ class HeatingRuntime:
             outdoor = None
         samples = self.learning.get(room["id"], [])
         if next_target > value:
-            lead, _ = estimate_minutes(samples, current, next_target, now, settings["anticipation_window_days"], True, outdoor)
+            lead, _ = estimate_minutes(samples, current, next_target, now, settings["anticipation_window_days"], outdoor)
             if minutes <= lead:
                 return next_target, "anticipation chauffe"
-        elif next_target < value and settings.get("anticipation_cooling_enabled", True):
-            lead, _ = estimate_minutes(samples, current, next_target, now, settings["anticipation_window_days"], False, outdoor)
-            if minutes <= lead:
-                return next_target, "anticipation arrêt"
         return value, profile
 
     def room_paused(self, room, now):
@@ -1425,8 +1419,8 @@ class HeatingRuntime:
                         and not (room.get("override") and room["override"]["until"] > now)
                         and planning_value is not None):
                     value = native_value
-                    if value != planning_value:
-                        profile = "anticipation chauffe" if value > planning_value else "anticipation arrêt"
+                    if value > planning_value:
+                        profile = "anticipation chauffe"
                 use_native = (native_synced and value is not None and room["mode"] == "planning" and not s["absent"] and not paused
                               and not (room.get("override") and room["override"]["until"] > now)
                               and native_value is not None and value == native_value)
@@ -1470,10 +1464,8 @@ class HeatingRuntime:
                     outdoor_temp = float(outdoor_state["state"]) if outdoor_state and outdoor_state["attributes"].get("unit_of_measurement") == "°C" else None
                 except (TypeError, ValueError):
                     outdoor_temp = None
-                warm_minutes, warm_count = estimate_minutes(learned, current_temp, room["temperatures"]["confort"], now, s["anticipation_window_days"], True, outdoor_temp)
-                cool_minutes, cool_count = estimate_minutes(learned, current_temp, room["temperatures"]["eco"], now, s["anticipation_window_days"], False, outdoor_temp)
+                warm_minutes, warm_count = estimate_minutes(learned, current_temp, room["temperatures"]["confort"], now, s["anticipation_window_days"], outdoor_temp)
                 anticipating = profile == "anticipation chauffe"
-                stopping_early = profile == "anticipation arrêt"
                 fault = external_fault or getattr(self, "external_temperature_errors", {}).get(room["id"])
                 if fault is None and (not state or state["state"] in ("unknown", "unavailable")):
                     fault = "Vanne indisponible"
@@ -1541,9 +1533,9 @@ class HeatingRuntime:
                              "temperature_source_target": ("remote_temperature" if room.get("external_temperature_sensor")
                                                            and room.get("external_temperature_input") else "local_temperature"),
                              "fault": fault,
-                             "anticipation_minutes": round(warm_minutes), "anticipation_cool_minutes": round(cool_minutes),
-                             "learning_samples": warm_count, "learning_cool_samples": cool_count,
-                             "anticipating": anticipating or stopping_early, "paused": paused})
+                             "anticipation_minutes": round(warm_minutes),
+                             "learning_samples": warm_count,
+                             "anticipating": anticipating, "paused": paused})
             relay = self.snapshot(s["relay"])
             actual = relay["state"] if relay else "unknown"
             usage_elapsed, usage_transition = self.update_usage(now, actual)

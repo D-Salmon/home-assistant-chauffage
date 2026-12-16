@@ -1,4 +1,4 @@
-"""Schedule transitions used for heating and cooling anticipation."""
+"""Schedule transitions used for heating anticipation."""
 from datetime import datetime, timezone
 import importlib.util
 from pathlib import Path
@@ -23,7 +23,7 @@ class LearningScheduleTests(unittest.TestCase):
         for rate_count, expected in cases:
             with self.subTest(rate_count=rate_count):
                 minutes, count = learning.estimate_minutes(
-                    self.samples(rate_count), 17, 21, 10000, 14, True)
+                    self.samples(rate_count), 17, 21, 10000, 14)
                 self.assertEqual(count, rate_count)
                 self.assertAlmostEqual(minutes, expected)
 
@@ -34,14 +34,14 @@ class LearningScheduleTests(unittest.TestCase):
                 for index in range(4)]
         samples = cold + mild
         cold_minutes, cold_count = learning.estimate_minutes(
-            samples, 17, 21, 12000, 14, True, outdoor=0)
+            samples, 17, 21, 12000, 14, outdoor=0)
         mild_minutes, mild_count = learning.estimate_minutes(
-            samples, 17, 21, 12000, 14, True, outdoor=15)
+            samples, 17, 21, 12000, 14, outdoor=15)
         self.assertEqual((cold_count, mild_count), (6, 6))
         self.assertEqual(cold_minutes, 180)
         self.assertAlmostEqual(mild_minutes, 50)
 
-    def test_cooling_adds_learned_residual_heat_after_three_stops(self):
+    def test_lower_target_never_advances(self):
         samples = []
         for start in (1000, 10000, 19000):
             samples.extend([
@@ -52,9 +52,8 @@ class LearningScheduleTests(unittest.TestCase):
                 [start + 2400, 19.7, False, 5, 18],
             ])
         minutes, count = learning.estimate_minutes(
-            samples, 20, 18, 22000, 14, False, outdoor=5)
-        self.assertEqual(count, 6)
-        self.assertAlmostEqual(minutes, 10 + 2.3 / .03)
+            samples, 20, 18, 22000, 14, outdoor=5)
+        self.assertEqual((minutes, count), (0, 0))
 
     def test_new_samples_remember_active_target_and_keep_old_samples(self):
         samples, changed = learning.add_sample(

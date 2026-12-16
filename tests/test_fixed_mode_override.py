@@ -124,11 +124,8 @@ class FixedModeOverrideTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "remise à zéro invalide"):
             model.change(self.data, "reset_learning", {"id": self.room_id, "extra": True}, 1000)
 
-    def test_cooling_anticipation_setting_is_boolean(self):
-        changed = model.change(self.data, "settings", {"anticipation_cooling_enabled": False}, 1000)
-        self.assertFalse(changed["settings"]["anticipation_cooling_enabled"])
-        with self.assertRaisesRegex(ValueError, "oui/non"):
-            model.change(self.data, "settings", {"anticipation_cooling_enabled": "non"}, 1000)
+    def test_no_early_stop_setting(self):
+        self.assertNotIn("anticipation_cooling_enabled", self.data["settings"])
 
     def test_schedule_change_preserves_fixed_mode_override(self):
         changed = model.change(self.data, "override", {
