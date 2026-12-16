@@ -1,6 +1,6 @@
 # Ma maison — Chauffage Home Assistant
 
-**Version 4.3.0 · Régulation proportionnelle par pièce**
+**Version 4.3.1 · Régulation proportionnelle par pièce**
 
 ## Essayer la régulation proportionnelle
 

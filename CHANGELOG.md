@@ -1,11 +1,15 @@
 # Historique
 
-## 4.3.0 — 16 décembre 2026
+## 4.3.1 — 16 décembre 2026
 
 - Choix par pièce entre la régulation standard par défaut et un PID expérimental pour SONOFF TRV-ZBT via Zigbee2MQTT.
 - Modulation de l’ouverture pendant la chauffe uniquement. Le fonctionnement proportionnel exige une ouverture au repos déjà réglée à 0 %.
 - Affichage du réglage dans la fiche de la pièce. Le retour en mode standard demande la restauration de l’ouverture de chauffe initiale.
 - Essais en simulation uniquement. Commencez par une pièce et vérifiez les valeurs remontées dans Zigbee2MQTT.
+
+## 4.3.0 — 16 décembre 2026
+
+- Le tag distinct v4.3.0 contient une variante TPI qui modifie aussi la position au repos. En cas d’utilisation de cette variante, désactivez la régulation proportionnelle avant migration et vérifiez les deux positions dans Zigbee2MQTT avant d’activer le PID.
 
 ## 4.2.11 — 15 décembre 2026
 
