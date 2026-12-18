@@ -1,10 +1,10 @@
 # Ma maison — Chauffage Home Assistant
 
-**Version 4.3.3 · Régulation proportionnelle par pièce**
+**Version 4.3.4 · Pilotage et anticipation dans les réglages de chaque pièce**
 
 ## Essayer la régulation proportionnelle
 
-Dans **Pièces → Modifier → Régulation du radiateur**, choisissez **Proportionnelle · PID expérimental** et enregistrez. Les autres pièces restent en mode standard. Commencez par une seule pièce, de préférence avec une sonde externe. La fiche de la pièce indique le réglage lu ou le motif du retour au fonctionnement standard.
+Dans **Pièces → Modifier → Régulation du radiateur**, choisissez **Proportionnelle · PID expérimental** et enregistrez. Les autres pièces restent en mode standard. Commencez par une seule pièce, de préférence avec une sonde externe. Le bloc **Pilotage et anticipation** de cette même page indique le réglage lu ou le motif du retour au fonctionnement standard.
 
 Le module nécessite une [SONOFF TRV-ZBT](https://www.zigbee2mqtt.io/devices/TRV-ZBT.html) identifiée par Zigbee2MQTT, une ouverture de chauffe comprise entre 1 et 100 % et une ouverture au repos déjà à 0 %. Laissez ce module seul commander le réglage d’ouverture. Le planning, les dérogations et la demande de chaudière restent gérés comme auparavant.
 

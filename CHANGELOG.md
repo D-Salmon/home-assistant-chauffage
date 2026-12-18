@@ -1,5 +1,12 @@
 # Historique
 
+## 4.3.4 — 18 décembre 2026
+
+- Trois blocs repliables indépendamment et boutons de validation en bas de page.
+- Déplacement du bloc « Pilotage et anticipation » dans **Pièces → Modifier** pour chaque vanne enregistrée.
+- Accès direct aux réglages de la pièce depuis la fiche de consigne temporaire.
+- Actualisation du diagnostic sans effacer la saisie ni refermer les journaux. Les actions de synchronisation et de remise à zéro attendent que les changements en cours soient enregistrés ou annulés.
+
 ## 4.3.3 — 16 décembre 2026
 
 - La vérification des programmes ignore les créneaux identiques consécutifs renvoyés par les vannes. Les changements d’heure ou de température restent détectés.
