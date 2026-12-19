@@ -71,7 +71,7 @@ def change(data, operation, payload, now):
     if operation == "save_room":
         allowed = {"id", "name", "entity", "temperatures", "custom_temperatures", "mode", "last_seen", "pause_entity",
                    "external_temperature_sensor", "external_temperature_input", "running_state_topic", "resume_override",
-                   "regulation"}
+                   "regulation", "pid_max_opening"}
         if set(payload) - allowed:
             raise ValueError("Champ de pièce inconnu.")
         resume_override = payload.get("resume_override", False)
@@ -89,6 +89,9 @@ def change(data, operation, payload, now):
         room["name"] = label(room.get("name"))
         if room.get("regulation", "standard") not in ("standard", "pid", "pid_direct"):
             raise ValueError("Régulation inconnue.")
+        limit = room.setdefault("pid_max_opening", 100)
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("Le plafond d’ouverture doit être un entier de 1 à 100 %.")
         room["entity"] = entity_id(room.get("entity"), "climate")
         room["last_seen"] = entity_id(room["last_seen"], "sensor", optional=True)
         topic = room.get("running_state_topic", "")

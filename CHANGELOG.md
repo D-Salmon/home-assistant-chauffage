@@ -1,5 +1,12 @@
 # Historique
 
+## 4.5.0 — PID adaptatif
+
+- Plafond indépendant par pièce pour les deux PID, de 1 à 100 %, avec 100 % par défaut.
+
+- PID direct avec apprentissage thermique par pièce, anticipation de l’inertie et cumul conditionné par le relais.
+- Les deux PID ferment à la consigne et calculent par pas de 1 %. Les écarts de 1 ou 2 points sont filtrés pendant trois minutes entre deux ouvertures positives.
+
 ## 4.4.0 — PID direct par pièce
 
 - Choix indépendant de 0 à 100 % pour les TRV-ZBT en chauffe. Les réglages existants sont conservés.

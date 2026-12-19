@@ -66,7 +66,7 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.assertEqual(pid.integral, 0)
         self.assertEqual(pid.update(21, 20, 1070, 85), 85)
         self.assertLess(pid.update(21, 20, 1120, 85), 60)
-        self.assertEqual(pid.update(19, 20, 1121, 85), 15)
+        self.assertEqual(pid.update(19, 20, 1121, 85), 0)
         self.assertEqual(pid.update(21, 19, 1122, 10), 10)
 
     def test_pid_per_room(self):
@@ -76,6 +76,47 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             runtime_module.change(data, "save_room", {"id": self.room_id, "regulation": "other"}, 1000)
 
+    def test_room_opening_limit_validation(self):
+        def save(data, **values):
+            return runtime_module.change(data, "save_room", {"id": self.room_id, **values}, 1000)
+        data = save(self.runtime.data)
+        self.assertEqual(data["rooms"][0]["pid_max_opening"], 100)
+        for value in (0, 101, 2.5, True, "50", None):
+            with self.assertRaises(ValueError):
+                save(data, pid_max_opening=value)
+        data = save(data, pid_max_opening=1)
+        self.assertEqual(save(data, regulation="standard")["rooms"][0]["pid_max_opening"], 1)
+
+    def test_pid_limit_independent_of_report_and_restore_value(self):
+        r = self.runtime
+        topic = "zigbee2mqtt/test"
+        r.discovered_topics[self.room_id] = topic
+        r.bridge_models = {"zigbee2mqtt/bridge/devices": {"test": "TRV-ZBT"}}
+        row = dict(fault=False, paused=False, target=21, current_temperature=16,
+                   heat_inhibited=False, hvac_action="heating")
+        for mode in ("pid", "pid_direct"):
+            room = dict(id=self.room_id, regulation=mode)
+            report = {"heating_valve_position": 20, "idle_valve_position": 0}
+            r.mqtt_payloads[topic] = report
+            r.opening_limits, r.controllers, r.opening_sent = {}, {}, {}
+            r.write_opening = AsyncMock()
+            def check(now, expected):
+                r.write_opening.reset_mock()
+                complete(r.regulate_opening(room, row, now, set()))
+                r.write_opening.assert_awaited_once_with(topic, expected)
+                self.assertEqual(r.opening_limits[topic], 20)
+            check(1000, 100)
+            report["heating_valve_position"] = 100
+            room["pid_max_opening"] = 98
+            check(1001, 98)
+            r.controllers.clear()
+            report["heating_valve_position"] = 0
+            check(1100, 98)
+            row["heat_inhibited"] = True
+            report["heating_valve_position"] = 98
+            check(1101, 0)
+            row["heat_inhibited"] = False
+
     def test_direct_pid(self):
         pid = runtime_module.Controller(direct=True)
         self.assertEqual(pid.update(20, 16, 1000, 100), 100)
@@ -83,6 +124,59 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.assertEqual(pid.integral, 0)
         self.assertEqual(pid.update(19, 19.1, 1011, 100), 0)
         self.assertEqual(pid.update(20, 19.2, 1012, 100), 36)
+
+    def test_small_steps_and_direction_change(self):
+        for direct in (True, False):
+            pid = runtime_module.Controller(direct=direct)
+            self.assertEqual(pid.update(20, 19.9, 1000, 100), 5)
+            self.assertTrue(pid.defer(37, 36, 1000))
+            self.assertTrue(pid.defer(37, 35, 1179))
+            self.assertFalse(pid.defer(37, 36, 1180))
+            self.assertTrue(pid.defer(37, 38, 1181))
+            self.assertFalse(pid.defer(37, 0, 1182))
+            self.assertFalse(pid.defer(0, 1, 1183))
+            self.assertFalse(pid.defer(38, 35, 1184))
+            self.assertEqual(pid.update(20, 20, 1010, 100), 0)
+
+    def test_relay_and_integral(self):
+        pid = runtime_module.Controller(direct=True)
+        for t in range(0, 601, 60):
+            self.assertEqual(pid.update(20, 19, t, 100, powered=False), 45)
+        self.assertEqual(pid.update(20, 19, 660, 100, powered=True), 45)
+        self.assertEqual(pid.update(20, 19, 720, 100, powered=True), 46)
+        pid.update(20, 19, 735, 100, powered=False)
+        self.assertEqual(pid.update(20, 19, 780, 100, powered=True), 46)
+
+    def test_learn_heat_coast_cooling_and_gap(self):
+        w = runtime_module.ThermalWindow()
+        profile = {}
+        for i in range(16):
+            w.observe(profile, i * 60, 18 + .04 * i, 50, "on", 2)
+        count, rate = profile["heat_mid"]
+        self.assertEqual(count, 3)
+        self.assertAlmostEqual(rate, .04)
+        for i in range(21):
+            w.observe(profile, 960 + 60 * i, 19 - abs(i - 10) * .02, 0, "off", 2)
+        self.assertAlmostEqual(profile["coast"][1], .2)
+        self.assertAlmostEqual(profile["cool_cold"][1], .02)
+        self.assertFalse(w.observe(profile, 4000, 16, 0, "off", 2))
+        self.assertEqual(profile["cool_cold"][0], 1)
+        self.assertFalse(w.observe(profile, 4060, 16, 50, "unknown", 2))
+        self.assertEqual(w.phase, "")
+
+    def test_prediction_learns_per_room(self):
+        def simulate(profile, outdoor=2):
+            c = runtime_module.Controller(direct=True)
+            c.update(20, 19.4, 0, 100, powered=True)
+            return c.update(20, 19.6, 60, 100, profile=profile, powered=True,
+                            opening=50, outdoor=outdoor)
+        cold_start = simulate({})
+        self.assertEqual(simulate({"coast": [2, .4]}), cold_start)
+        self.assertGreater(cold_start, 0)
+        self.assertEqual(simulate({"coast": [3, .4]}), 0)
+        self.assertLess(simulate({"heat_mid": [3, .09]}), cold_start)
+        self.assertGreater(simulate({"cool_cold": [3, .02]}), cold_start)
+        self.assertEqual(simulate({"cool_cold": [3, .02]}, 15), cold_start)
 
     def test_pid_real_tick_and_release(self):
         r = self.runtime
@@ -118,10 +212,10 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         commands = tick(1103)
         self.assertEqual(len(commands), 1)
         self.assertEqual(commands[0]["topic"], topic + "/set")
-        self.assertEqual(runtime_module.json.loads(commands[0]["payload"]), {"heating_valve_position": 60})
+        self.assertEqual(runtime_module.json.loads(commands[0]["payload"]), {"heating_valve_position": 45})
         self.assertEqual(r.store.async_save.await_args.args[0]["opening_limits"], {topic: 90})
         self.assertEqual(len(tick(1104)), 1)
-        report["heating_valve_position"] = 60
+        report["heating_valve_position"] = 45
         attrs["hvac_action"] = "idle"
         self.assertEqual(len(tick(1170)), 1)
         self.assertEqual(r.status["heating_count"], 0)
@@ -155,23 +249,26 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         room["regulation"] = "standard"
         self.assertEqual(last(1243), 75)
 
-        # The filter applies only between positive settings, never to closure.
+        # A persistent 1-point correction passes after three minutes.
         room["regulation"] = "pid_direct"
         report["heating_valve_position"] = 37
         attrs["current_temperature"] = 19.2
         before = len(tick(1305))
         self.assertEqual(r.status["rooms"][0]["pid_goal"], 36)
         self.assertFalse(r.opening_limits)
+        self.assertEqual(len(tick(1425)), before)
+        self.assertEqual(last(1485), 36)
+        report["heating_valve_position"] = 36
         attrs["current_temperature"] = 20
-        self.assertEqual(len(tick(1306)), before + 1)
-        self.assertEqual(last(1307), 0)
+        self.assertEqual(len(tick(1486)), before + 2)
+        self.assertEqual(last(1487), 0)
         self.assertEqual(r.status["heating_count"], 0)
         report["heating_valve_position"] = 0
         r.controllers.clear()
-        self.assertEqual(last(1310), 0)
+        self.assertEqual(last(1490), 0)
         self.assertEqual(r.opening_limits, {topic: 37})
         r.data["settings"]["enabled"] = False
-        self.assertEqual(last(1311), 37)
+        self.assertEqual(last(1491), 37)
 
     def setUp(self):
         data = runtime_module.initial_data()
@@ -197,6 +294,8 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.runtime.reset = False
         self.runtime.memory = {}
         self.runtime.learning = {}
+        self.runtime.thermal_profiles = {}
+        self.runtime.thermal_windows = {}
         self.runtime.overheated_rooms = {}
         self.runtime.mqtt_states = {}
         self.runtime.mqtt_payloads = {}

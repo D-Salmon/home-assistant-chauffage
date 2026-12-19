@@ -23,7 +23,7 @@ from .learning import add_sample, estimate_minutes, upcoming_blocks
 from .mqtt_topics import bridge_devices, discover_topic
 from .native_schedule import compile_week
 from .usage import advance
-from .proportional import Controller, valid
+from .proportional import Controller, ThermalWindow, valid
 
 DOMAIN = "ma_maison_chauffage"
 SIGNAL = DOMAIN + "_updated"
@@ -85,6 +85,8 @@ class HeatingRuntime:
         self.data = initial_data()
         self.memory = {}
         self.learning = {}
+        self.thermal_profiles = {}
+        self.thermal_windows = {}
         self.overheated_rooms = {}
         self.usage = {"days": {}, "reset_at": None}
         self.usage_last_at = None
@@ -138,6 +140,7 @@ class HeatingRuntime:
             self.data = saved["configuration"]
             self.memory = saved.get("memory", {})
             self.learning = saved.get("learning", {})
+            self.thermal_profiles = saved.get("thermal_profiles", {})
             self.usage = saved.get("usage", {"days": {}, "reset_at": None})
             self.native_confirmed = saved.get("native_confirmed", {})
             self.native_sync_history = saved.get("native_sync_history", {})
@@ -161,6 +164,7 @@ class HeatingRuntime:
         """Build the complete durable state for both regular and transactional saves."""
         return {
             "override_history": deepcopy(getattr(self, "override_history", {})),
+            "thermal_profiles": deepcopy(getattr(self, "thermal_profiles", {})),
             "opening_limits": deepcopy(getattr(self, "opening_limits", {})),
             "configuration": deepcopy(self.data if configuration is None else configuration),
             "memory": deepcopy(self.memory),
@@ -891,6 +895,7 @@ class HeatingRuntime:
                 self.publish()
                 return
             new_learning = deepcopy(self.learning)
+            clear_profiles = set()
             next_native_confirmed = deepcopy(self.native_confirmed)
             next_sync_history = deepcopy(getattr(self, "native_sync_history", {}))
             try:
@@ -905,6 +910,7 @@ class HeatingRuntime:
                 if operation == "reset_learning":
                     room_id = call.data["payload"]["id"]
                     new_learning.pop(room_id, None)
+                    clear_profiles.add(room_id)
                     next_native_confirmed.pop(room_id, None)
                 if operation in ("resync_native", "reset_learning"):
                     room_id = call.data["payload"]["id"]
@@ -942,6 +948,7 @@ class HeatingRuntime:
                         if (room_id not in new_rooms or new_rooms[room_id]["entity"] != old_room["entity"]
                                 or new_rooms[room_id].get("external_temperature_sensor", "") != old_room.get("external_temperature_sensor", "")):
                             new_learning.pop(room_id, None)
+                            clear_profiles.add(room_id)
                 if operation == "save_room":
                     payload = call.data.get("payload", {})
                     requested = payload.get("entity")
@@ -988,6 +995,8 @@ class HeatingRuntime:
             payload = self.storage_payload(configuration=new, learning=new_learning,
                                            native_confirmed=next_native_confirmed,
                                            sync_history=next_sync_history)
+            for key in clear_profiles:
+                payload["thermal_profiles"].pop(key, None)
             if operation in ("override", "resume"):
                 await self.save_with_history(payload, call.data["payload"]["id"], operation, command_now)
             else:
@@ -1004,8 +1013,15 @@ class HeatingRuntime:
                     recent = [(sent, at) for sent, at in self.sent_setpoints.get(room_id, []) if time.time() - at < 600]
                     recent.append((expected["temperature"], time.time()))
                     self.sent_setpoints[room_id] = recent
-            self.data = new
             self.learning = new_learning
+            self.thermal_profiles = payload["thermal_profiles"]
+            for key in clear_profiles:
+                getattr(self, "thermal_windows", {}).pop(key, None)
+                for old_room in self.data["rooms"]:
+                    if old_room["id"] == key:
+                        topic = old_room.get("running_state_topic") or self.discovered_topics.get(key)
+                        getattr(self, "controllers", {}).pop(topic, None)
+            self.data = new
             self.native_confirmed = next_native_confirmed
             self.native_sync_history = next_sync_history
             self.native_sync_dirty = False
@@ -1373,7 +1389,7 @@ class HeatingRuntime:
         value = report.get(key) if key else None
         return value if valid(value) and 0 <= value <= 100 else None
 
-    async def regulate_opening(self, room, row, now, keep):
+    async def regulate_opening(self, room, row, now, keep, relay="unknown"):
         topic = self.native_topic(room)
         if not topic:
             return "Standard · TRV-ZBT non identifiée"
@@ -1381,9 +1397,7 @@ class HeatingRuntime:
         current = report.get("heating_valve_position")
         idle = report.get("idle_valve_position")
         direct = room.get("regulation") == "pid_direct"
-        # A closed setting is valid feedback after we took ownership.
-        minimum = 0 if topic in self.opening_limits else 1
-        if not valid(current) or not minimum <= current <= 100 or not valid(idle):
+        if not valid(current) or not 0 <= current <= 100 or not valid(idle):
             return "Standard · positions Zigbee2MQTT manquantes ou invalides"
         if idle != 0:
             return "Standard · régler l’ouverture au repos à 0 % sur la vanne"
@@ -1392,35 +1406,38 @@ class HeatingRuntime:
             return "Régulation suspendue"
         keep.add(topic)
         row["heating_opening"] = current
-        if row["heat_inhibited"] and not direct:
-            self.controllers.pop(topic, None)
-            return "Demande chaudière suspendue"
         if row["hvac_action"] != "heating":
             self.controllers.pop(topic, None)
             return "Au repos · 0 %" if row["hvac_action"] == "idle" else "Régulation suspendue"
-        maximum = self.opening_limits.get(topic, current)
+        maximum = room.get("pid_max_opening", 100)
         controller = self.controllers.get(topic)
-        if controller is None or controller.direct != direct:
-            controller = self.controllers[topic] = Controller(direct=direct)
+        limit_changed = controller is not None and controller.maximum != maximum
+        if controller is None or controller.direct != direct or limit_changed:
+            controller = self.controllers[topic] = Controller(direct=direct, maximum=maximum)
         previous = controller.requested
-        if direct and row["heat_inhibited"]:
-            self.controllers[topic] = Controller(direct=True, requested=0)
+        if row["heat_inhibited"]:
+            controller = self.controllers[topic] = Controller(direct=direct, maximum=maximum, requested=0)
             goal = 0
         else:
             goal = controller.update(row["target"], row["current_temperature"], now,
-                                     100 if direct else maximum)
+                                     maximum,
+                                     powered=relay == "on" and current > 0,
+                                     profile=getattr(self, "thermal_profiles", {}).get(room["id"]),
+                                     opening=current, outdoor=row.get("outdoor_temperature"))
+        row["pid_goal"] = goal
         if direct:
-            row["pid_goal"] = goal
-            if goal and current and abs(goal - current) < 3:
-                return f"PID direct · {current} % · calcul {goal} %"
+            row["pid_prediction"] = round(controller.prediction, 2)
+        if current <= maximum and controller.defer(current, goal, now):
+            return f"Réglage {current} % · calcul {goal} % · stabilisation"
         if current == goal:
-            if direct and goal == 0:
-                return "PID direct · 0 % confirmé · aucune demande chaudière"
+            if goal == 0:
+                return "PID · 0 % confirmé · aucune demande chaudière"
             return f"En chauffe · réglage confirmé à {goal} %"
-        if (direct and goal == 0 and previous != 0
+        if (limit_changed and current > maximum or goal == 0 and previous != 0
                 or now - self.opening_sent.get(topic, -1000) >= 60):
             if topic not in self.opening_limits:
-                self.opening_limits[topic] = maximum
+                # Only used to restore the original setting when PID releases the valve.
+                self.opening_limits[topic] = current
                 try:
                     await self.persist()
                 except Exception:
@@ -1587,12 +1604,29 @@ class HeatingRuntime:
                              "fault": fault,
                              "anticipation_minutes": round(warm_minutes),
                              "learning_samples": warm_count,
+                             "outdoor_temperature": outdoor_temp if valid(outdoor_temp) else None,
                              "anticipating": anticipating, "paused": paused})
+            relay = self.snapshot(s["relay"])
+            actual = relay["state"] if relay else "unknown"
             keep = set()
             for room, row in zip(self.data["rooms"], rows):
+                key = room["id"]
+                temp = row["current_temperature"]
+                if (room.get("regulation") == "pid_direct" and s["enabled"]
+                        and not row["paused"] and not row["fault"] and valid(temp)
+                        and -10 <= temp <= 50 and self.native_topic(room)
+                        and self.mqtt_payloads.get(self.native_topic(room), {}).get("idle_valve_position") == 0):
+                    profile = self.thermal_profiles.setdefault(key, {})
+                    window = self.thermal_windows.setdefault(key, ThermalWindow())
+                    learning_changed |= window.observe(profile, now, temp, row["configured_opening"],
+                                                       actual, row["outdoor_temperature"])
+                    row["pid_samples"] = sum(pair[0] for pair in profile.values())
+                    row["pid_relay"] = actual
+                else:
+                    getattr(self, "thermal_windows", {}).pop(key, None)
                 if room.get("regulation") in ("pid", "pid_direct") and s["enabled"]:
                     try:
-                        row["regulation_status"] = await self.regulate_opening(room, row, now, keep)
+                        row["regulation_status"] = await self.regulate_opening(room, row, now, keep, actual)
                     except Exception:
                         _LOGGER.exception("Échec du réglage proportionnel pour %s", room["entity"])
                         row["regulation_status"] = "Échec de la commande d’ouverture"
@@ -1601,8 +1635,6 @@ class HeatingRuntime:
                             or row["configured_opening"] == 0)):
                         heating.remove(row["id"])
                         row["heat_inhibited"] = True
-            relay = self.snapshot(s["relay"])
-            actual = relay["state"] if relay else "unknown"
             usage_elapsed, usage_transition = self.update_usage(now, actual)
             memory, send = decide(s, len(rows), heating, faults, actual, self.memory, now, self.reset)
             self.reset = False
