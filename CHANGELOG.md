@@ -1,5 +1,10 @@
 # Historique
 
+## 4.4.0 — PID direct par pièce
+
+- Choix indépendant de 0 à 100 % pour les TRV-ZBT en chauffe. Les réglages existants sont conservés.
+- Fermeture prioritaire à la consigne, filtrage des petits mouvements et exclusion des demandes chaudière à 0 %.
+
 ## 4.3.6 — 19 décembre 2026
 
 - Les boutons Accueil et Reprendre le planning restent côte à côte. Le bandeau de chaque pièce affiche le pourcentage réglé pour la chauffe ou le repos selon l’état signalé. Un tiret indique une valeur inconnue. Ce réglage ne mesure pas la position mécanique.

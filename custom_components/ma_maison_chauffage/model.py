@@ -87,7 +87,7 @@ def change(data, operation, payload, now):
         }
         room.update({key: value for key, value in payload.items() if key not in ("resume_override", "custom_temperatures")})
         room["name"] = label(room.get("name"))
-        if room.get("regulation", "standard") not in ("standard", "pid"):
+        if room.get("regulation", "standard") not in ("standard", "pid", "pid_direct"):
             raise ValueError("Régulation inconnue.")
         room["entity"] = entity_id(room.get("entity"), "climate")
         room["last_seen"] = entity_id(room["last_seen"], "sensor", optional=True)

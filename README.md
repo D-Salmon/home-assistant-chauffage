@@ -1,14 +1,18 @@
 # Ma maison — Chauffage Home Assistant
 
-**Version 4.3.6 · Pilotage et anticipation dans les réglages de chaque pièce**
+**Version 4.4.0 · PID direct par pièce**
 
 ## Essayer la régulation proportionnelle
 
-Dans **Pièces → Modifier → Régulation du radiateur**, choisissez **Proportionnelle · PID expérimental** et enregistrez. Les autres pièces restent en mode standard. Commencez par une seule pièce, de préférence avec une sonde externe. Le bloc **Pilotage et anticipation** de cette même page indique le réglage lu ou le motif du retour au fonctionnement standard.
+Dans **Pièces → Modifier → Régulation du radiateur**, choisissez **PID direct · 0 à 100 %** et enregistrez. Les autres pièces conservent leur réglage. Commencez par une seule pièce, de préférence avec une sonde externe. Le bloc **Pilotage et anticipation** de cette même page indique le réglage lu ou le motif du retour au fonctionnement standard.
 
-Le module nécessite une [SONOFF TRV-ZBT](https://www.zigbee2mqtt.io/devices/TRV-ZBT.html) identifiée par Zigbee2MQTT, une ouverture de chauffe comprise entre 1 et 100 % et une ouverture au repos déjà à 0 %. Laissez ce module seul commander le réglage d’ouverture. Le planning, les dérogations et la demande de chaudière restent gérés comme auparavant.
+Le module nécessite une [SONOFF TRV-ZBT](https://www.zigbee2mqtt.io/devices/TRV-ZBT.html) identifiée par Zigbee2MQTT, une ouverture de chauffe comprise entre 1 et 100 % et une ouverture au repos déjà à 0 %. Laissez ce module seul commander le réglage d’ouverture. Le planning, les dérogations et le bouton OFF restent disponibles.
 
-Le PID utilise l’écart à la consigne, son cumul et la vitesse d’évolution de la température. Il ajuste uniquement `heating_valve_position` pendant la chauffe, au plus une fois par minute, par pas de 5 points. Le plafond est la valeur initiale, le minimum est 15 % ou le plafond s’il est inférieur. Ces paramètres fixes sont expérimentaux. La vanne garde son thermostat et ferme au repos. Le pourcentage indique un réglage, sans mesure du débit ni de la position réelle du moteur.
+**PID direct** utilise la température interne ou la sonde externe de la pièce. Tant que la vanne signale une chauffe, il calcule une ouverture de 0 à 100 % au point près. Il peut dépasser le réglage initial. À consigne constante, le calcul se fait chaque minute. Les variations inférieures à trois points entre deux valeurs positives sont ignorées pour limiter les mouvements du moteur. À la consigne ou au-dessus, la fermeture a priorité sur la temporisation. Une pièce à 0 % ne demande plus la chaudière, même si la vanne signale encore une chauffe. Le retour à une ouverture positive doit être reçu pour reprendre la demande. Les autres pièces et les temporisations du relais restent indépendantes.
+
+La vanne décide toujours du passage en chauffe ou au repos. Le module ne force ni la température ni l’ouverture au repos pour déclencher la chauffe. Si Home Assistant s’arrête brutalement à 0 %, vérifiez le réglage de chauffe dans Zigbee2MQTT avant de compter sur le thermostat local.
+
+Le mode **Proportionnelle · PID expérimental** utilise l’écart à la consigne, son cumul et la vitesse d’évolution de la température. Il ajuste uniquement `heating_valve_position` pendant la chauffe, au plus une fois par minute, par pas de 5 points. Le plafond est la valeur initiale, le minimum est 15 % ou le plafond s’il est inférieur. Ces paramètres fixes sont expérimentaux. La vanne garde son thermostat et ferme au repos. Le pourcentage indique un réglage, sans mesure du débit ni de la position réelle du moteur.
 
 Pour revenir en arrière, choisissez **Standard**. Le module demande le rétablissement de l’ouverture de chauffe initiale. Vérifiez cette valeur dans Zigbee2MQTT, notamment après une coupure de communication ou avant de retirer la vanne. En cas d’arrêt brutal de Home Assistant, la dernière ouverture de chauffe envoyée peut subsister.
 

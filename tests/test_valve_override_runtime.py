@@ -76,6 +76,14 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             runtime_module.change(data, "save_room", {"id": self.room_id, "regulation": "other"}, 1000)
 
+    def test_direct_pid(self):
+        pid = runtime_module.Controller(direct=True)
+        self.assertEqual(pid.update(20, 16, 1000, 100), 100)
+        self.assertEqual(pid.update(20, 20, 1010, 100), 0)
+        self.assertEqual(pid.integral, 0)
+        self.assertEqual(pid.update(19, 19.1, 1011, 100), 0)
+        self.assertEqual(pid.update(20, 19.2, 1012, 100), 36)
+
     def test_pid_real_tick_and_release(self):
         r = self.runtime
         room = r.data["rooms"][0]
@@ -121,6 +129,49 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         commands = tick(1171)
         self.assertEqual(runtime_module.json.loads(commands[-1]["payload"]), {"heating_valve_position": 90})
         self.assertFalse(r.opening_limits)
+
+        r.data = runtime_module.change(r.data, "save_room",
+                                        {"id": self.room_id, "regulation": "pid_direct"}, 1172)
+        room = r.data["rooms"][0]
+        attrs.update(hvac_action="heating", current_temperature=16)
+        report["heating_valve_position"] = 75
+        def last(now):
+            return runtime_module.json.loads(tick(now)[-1]["payload"])["heating_valve_position"]
+
+        self.assertEqual(last(1173), 100)
+        report["heating_valve_position"] = 100
+        attrs["current_temperature"] = 20.6
+        self.assertEqual(last(1175), 0)
+        self.assertEqual(r.status["heating_count"], 0)
+        report["heating_valve_position"] = 0
+        self.assertEqual(last(1180), 0)
+        self.assertEqual(r.opening_limits, {topic: 75})
+        attrs["current_temperature"] = 19.2
+        self.assertGreater(last(1240), 0)
+        self.assertEqual(r.status["heating_count"], 0)
+        report["heating_valve_position"] = last(1241)
+        tick(1242)
+        self.assertEqual(r.status["heating_count"], 1)
+        room["regulation"] = "standard"
+        self.assertEqual(last(1243), 75)
+
+        # The filter applies only between positive settings, never to closure.
+        room["regulation"] = "pid_direct"
+        report["heating_valve_position"] = 37
+        attrs["current_temperature"] = 19.2
+        before = len(tick(1305))
+        self.assertEqual(r.status["rooms"][0]["pid_goal"], 36)
+        self.assertFalse(r.opening_limits)
+        attrs["current_temperature"] = 20
+        self.assertEqual(len(tick(1306)), before + 1)
+        self.assertEqual(last(1307), 0)
+        self.assertEqual(r.status["heating_count"], 0)
+        report["heating_valve_position"] = 0
+        r.controllers.clear()
+        self.assertEqual(last(1310), 0)
+        self.assertEqual(r.opening_limits, {topic: 37})
+        r.data["settings"]["enabled"] = False
+        self.assertEqual(last(1311), 37)
 
     def setUp(self):
         data = runtime_module.initial_data()

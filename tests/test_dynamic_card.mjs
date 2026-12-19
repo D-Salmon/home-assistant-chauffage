@@ -131,7 +131,11 @@ q('[data-reset-learning]').click();assert.match(q('[data-reset-learning]').textC
 assert.equal(all('#absent').length,0);
 q('#cancel').click();q('[data-room]').click();
 q('#resume').click();await settle();assert.equal(calls.at(-1).operation,'resume');assert.equal(calls.at(-1).payload.mode,'planning');
-q('[data-nav="manage"]').click();q('[data-edit]').click();assert.equal(all('#mode').length,0);assert.ok(q('#reg-pid').checked);q('#reg-standard').click();submit('#room-form');await settle();assert.equal(model.rooms[0].regulation,'standard');await settle();assert.equal(model.rooms[0].temperatures.eco,17);assert.equal(card.view,'home');
+q('[data-nav="manage"]').click();q('[data-edit]').click();assert.equal(all('#mode').length,0);assert.ok(q('#reg-pid').checked);
+q('#reg-direct').click();submit('#room-form');await settle();
+assert.equal(model.rooms[0].regulation,'pid_direct');
+q('[data-nav="manage"]').click();q('[data-edit]').click();
+assert.ok(q('#reg-direct').checked);q('#reg-standard').click();submit('#room-form');await settle();assert.equal(model.rooms[0].regulation,'standard');await settle();assert.equal(model.rooms[0].temperatures.eco,17);assert.equal(card.view,'home');
 model.settings.native_schedule_enabled=true;hass.states=states();card.hass=hass;q('[data-nav="manage"]').click();
 assert(q('.health-panel'));
 assert.match(q('.valve-diagnostics').textContent,/Horaire envoyé à la vanne/);

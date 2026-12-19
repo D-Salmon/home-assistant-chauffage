@@ -1380,7 +1380,10 @@ class HeatingRuntime:
         report = self.mqtt_payloads.get(topic, {})
         current = report.get("heating_valve_position")
         idle = report.get("idle_valve_position")
-        if not valid(current) or not 1 <= current <= 100 or not valid(idle):
+        direct = room.get("regulation") == "pid_direct"
+        # A closed setting is valid feedback after we took ownership.
+        minimum = 0 if topic in self.opening_limits else 1
+        if not valid(current) or not minimum <= current <= 100 or not valid(idle):
             return "Standard · positions Zigbee2MQTT manquantes ou invalides"
         if idle != 0:
             return "Standard · régler l’ouverture au repos à 0 % sur la vanne"
@@ -1389,18 +1392,33 @@ class HeatingRuntime:
             return "Régulation suspendue"
         keep.add(topic)
         row["heating_opening"] = current
-        if row["heat_inhibited"]:
+        if row["heat_inhibited"] and not direct:
             self.controllers.pop(topic, None)
             return "Demande chaudière suspendue"
         if row["hvac_action"] != "heating":
             self.controllers.pop(topic, None)
             return "Au repos · 0 %" if row["hvac_action"] == "idle" else "Régulation suspendue"
         maximum = self.opening_limits.get(topic, current)
-        controller = self.controllers.setdefault(topic, Controller())
-        goal = controller.update(row["target"], row["current_temperature"], now, maximum)
+        controller = self.controllers.get(topic)
+        if controller is None or controller.direct != direct:
+            controller = self.controllers[topic] = Controller(direct=direct)
+        previous = controller.requested
+        if direct and row["heat_inhibited"]:
+            self.controllers[topic] = Controller(direct=True, requested=0)
+            goal = 0
+        else:
+            goal = controller.update(row["target"], row["current_temperature"], now,
+                                     100 if direct else maximum)
+        if direct:
+            row["pid_goal"] = goal
+            if goal and current and abs(goal - current) < 3:
+                return f"PID direct · {current} % · calcul {goal} %"
         if current == goal:
+            if direct and goal == 0:
+                return "PID direct · 0 % confirmé · aucune demande chaudière"
             return f"En chauffe · réglage confirmé à {goal} %"
-        if now - self.opening_sent.get(topic, -1000) >= 60:
+        if (direct and goal == 0 and previous != 0
+                or now - self.opening_sent.get(topic, -1000) >= 60):
             if topic not in self.opening_limits:
                 self.opening_limits[topic] = maximum
                 try:
@@ -1570,6 +1588,19 @@ class HeatingRuntime:
                              "anticipation_minutes": round(warm_minutes),
                              "learning_samples": warm_count,
                              "anticipating": anticipating, "paused": paused})
+            keep = set()
+            for room, row in zip(self.data["rooms"], rows):
+                if room.get("regulation") in ("pid", "pid_direct") and s["enabled"]:
+                    try:
+                        row["regulation_status"] = await self.regulate_opening(room, row, now, keep)
+                    except Exception:
+                        _LOGGER.exception("Échec du réglage proportionnel pour %s", room["entity"])
+                        row["regulation_status"] = "Échec de la commande d’ouverture"
+                    # The TRV may still report heating with its opening set to zero.
+                    if (row["id"] in heating and (row.get("pid_goal") == 0
+                            or row["configured_opening"] == 0)):
+                        heating.remove(row["id"])
+                        row["heat_inhibited"] = True
             relay = self.snapshot(s["relay"])
             actual = relay["state"] if relay else "unknown"
             usage_elapsed, usage_transition = self.update_usage(now, actual)
@@ -1588,14 +1619,6 @@ class HeatingRuntime:
                     faults.append("Commande relais impossible : " + str(exc))
             if actual != memory["desired"] and memory["attempts"] >= 3 and now - memory["last_attempt"] >= 15:
                 faults.append("Relais non confirmé après trois tentatives. Vérifier puis cliquer Réessayer.")
-            keep = set()
-            for room, row in zip(self.data["rooms"], rows):
-                if room.get("regulation") == "pid" and s["enabled"]:
-                    try:
-                        row["regulation_status"] = await self.regulate_opening(room, row, now, keep)
-                    except Exception:
-                        _LOGGER.exception("Échec du réglage proportionnel pour %s", room["entity"])
-                        row["regulation_status"] = "Échec de la commande d’ouverture"
             await self.restore_openings(keep)
             old_targets = {r["id"]: r.get("target") for r in self.status.get("rooms", [])}
             for row in rows:
