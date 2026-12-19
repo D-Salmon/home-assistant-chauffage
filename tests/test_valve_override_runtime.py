@@ -207,6 +207,26 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.runtime.pause_valve.assert_awaited_once_with(room)
         complete(self.created[1])
 
+    def test_card_off_persists_and_resume_respects_window(self):
+        r = self.runtime
+        payload = {"id": self.room_id}
+        data = runtime_module.change(r.data, "valve_off", payload, 1100)
+        room = data["rooms"][0]
+        self.assertIsNone(room["override"])
+        self.assertTrue(r.room_paused(room, 20000))
+        r.limit = asyncio.Semaphore(4)
+        r.service = AsyncMock()
+        r.snapshot = lambda entity: {"state": "auto" if entity == room["entity"] else "on", "attributes": {}}
+        complete(r.pause_valve(room))
+        complete(r.enable_native_auto(room))
+        r.service.assert_awaited_once_with("climate", "set_hvac_mode", {"entity_id": room["entity"], "hvac_mode": "off"})
+        with self.assertRaises(ValueError):
+            runtime_module.change(data, "override", dict(payload, temperature=20, hours=3), 1101)
+        resumed = runtime_module.change(data, "resume", dict(payload, mode="planning"), 1102)["rooms"][0]
+        self.assertFalse(r.room_paused(resumed, 1103))
+        resumed["pause_entity"] = "binary_sensor.window"
+        self.assertTrue(r.room_paused(resumed, 1103))
+
     def test_window_pause_closes_valve_in_native_auto_mode(self):
         room = self.runtime.data["rooms"][0]
         room["pause_entity"] = "binary_sensor.window"
@@ -656,6 +676,54 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
                 r.store.async_save.assert_not_awaited()
         event = r.store.async_save.await_args.args[0]["override_history"][self.room_id][-1]
         self.assertEqual(event, {"source": "valve", "old": 18, "new": 22, "at": 1100, "until": 11900})
+
+    def test_office_dial_during_native_program(self):
+        r = self.runtime
+        room = r.data["rooms"][0]
+        room["override"] = None
+        r.data["settings"]["native_schedule_enabled"] = True
+        row = r.status["rooms"][0]
+        row.update(target=21, native_schedule="active")
+        program = {"weekly_schedule_thursday": "00:00/21"}
+        r.native_programs[self.room_id] = program
+        r.native_confirmed[self.room_id] = {"topic": "trv", "program": program}
+        r.service = AsyncMock()
+        old = SimpleNamespace(state="auto", attributes={"temperature": 21})
+        for mode, value in [("auto", 5), ("auto", 19), ("heat", 19)]:
+            new = SimpleNamespace(state=mode, attributes={"temperature": value})
+            r.state_changed(SimpleNamespace(data={"entity_id": room["entity"], "old_state": old, "new_state": new}))
+            old = new
+        r.snapshot = lambda entity: {"state": new.state, "attributes": new.attributes}
+        row["native_schedule"] = "ready"
+        complete(r.enable_native_auto(room))
+        with patch.object(runtime_module.time, "time", return_value=1100):
+            for task in self.created:
+                complete(task)
+        r.service.assert_not_awaited()
+        self.assertEqual(r.data["rooms"][0]["override"], {"temperature": 19, "until": 11900})
+        self.assertFalse(r.dial_pending)
+
+    def test_manual_minimum_after_mode_change(self):
+        r = self.runtime
+        room = r.data["rooms"][0]
+        room["override"] = None
+        r.data["settings"]["native_schedule_enabled"] = True
+        r.status["rooms"][0].update(target=21, native_schedule="active")
+        program = {"weekly_schedule_thursday": "00:00/21"}
+        r.native_programs[self.room_id] = program
+        r.native_confirmed[self.room_id] = {"topic": "trv", "program": program}
+        old = SimpleNamespace(state="auto", attributes={"temperature": 21})
+        for value in (21, 5):
+            new = SimpleNamespace(state="heat", attributes={"temperature": value})
+            r.state_changed(SimpleNamespace(data={"entity_id": room["entity"], "old_state": old, "new_state": new}))
+            r.queue_native_auto(room)
+            self.assertNotIn(self.room_id, r.tasks)
+            old = new
+        r.snapshot = lambda entity: {"state": new.state, "attributes": new.attributes}
+        with patch.object(runtime_module.time, "time", return_value=1100):
+            for task in self.created:
+                complete(task)
+        self.assertEqual(r.data["rooms"][0]["override"], {"temperature": 5, "until": 11900})
 
     def test_confirmed_auto_dial(self):
         r = self.runtime

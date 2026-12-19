@@ -249,8 +249,13 @@ class HeatingRuntime:
             old_temp = old_state.attributes.get("temperature") if old_state else None
             new_temp = new_state.attributes.get("temperature") if new_state else None
             room = next((r for r in self.data["rooms"] if r["entity"] == entity), None)
-            if (room and old_temp is not None and new_temp is not None and old_temp != new_temp
-                    and old_state.state == new_state.state and new_state.state in ("heat", "auto")
+            # A TRV can report the new setpoint before, with or after switching
+            # from Auto to Heat. Wait for the final dial value in all three cases.
+            if (room and old_temp is not None and new_temp is not None
+                    and ((old_state.state == new_state.state and new_state.state in ("heat", "auto")
+                          and old_temp != new_temp)
+                         or (old_state.state == "auto" and new_state.state == "heat"
+                             and room["id"] not in self.tasks))
                     and s["enabled"] and not s["absent"]):
                 token = object()
                 self.dial_pending[room["id"]] = token
@@ -338,11 +343,17 @@ class HeatingRuntime:
             if (last.get("new") == value and last.get("until") is not None
                     and 0 <= now - last["until"] < 600):
                 return
-            if state["state"] == "auto":
+            native_status = row.get("native_schedule")
+            # A tick during the debounce changes the native status to ready
+            # while the valve is in Heat, even though its program is confirmed.
+            manual_heat = (state["state"] == "heat" and token is not None
+                           and native_status in ("active", "ready")
+                           and (room.get("override") or {}).get("until", 0) <= now)
+            if state["state"] == "auto" or manual_heat:
                 program = self.native_programs.get(room_id)
                 confirmed = self.native_confirmed.get(room_id) or {}
                 if (not self.data["settings"].get("native_schedule_enabled")
-                        or row.get("native_schedule") != "active"
+                        or (not manual_heat and native_status != "active")
                         or not program or confirmed.get("program") != program
                         or room_id in self.native_tasks or self.native_expected(room_id, now)[0] is None
                         or self.native_transition_matches(room_id, value, now)):
@@ -788,6 +799,8 @@ class HeatingRuntime:
             self.native_tasks.pop(room["id"], None)
 
     def queue_native_auto(self, room):
+        if room["id"] in self.dial_pending:
+            return
         if room["id"] not in self.tasks:
             task = self.hass.async_create_task(self.enable_native_auto(room))
             self.tasks[room["id"]] = task
@@ -795,7 +808,7 @@ class HeatingRuntime:
 
     async def enable_native_auto(self, room):
         try:
-            if not self.started or self.room_paused(room, time.time()):
+            if not self.started or room["id"] in self.dial_pending or self.room_paused(room, time.time()):
                 return
             await self.service("climate", "set_hvac_mode", {"entity_id": room["entity"], "hvac_mode": "auto"})
         except Exception as exc:
@@ -1115,6 +1128,8 @@ class HeatingRuntime:
         return value, profile
 
     def room_paused(self, room, now):
+        if room.get("valve_off"):
+            return True
         entity = room.get("pause_entity", "")
         if not entity:
             return False

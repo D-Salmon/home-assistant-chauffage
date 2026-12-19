@@ -34,7 +34,8 @@ const hass={
     }else if(data.operation==='remove_room')model.rooms=model.rooms.filter(r=>r.id!==p.id);
     else if(data.operation==='settings')model.settings={...model.settings,...p};
     else if(data.operation==='override')model.rooms.find(r=>r.id===p.id).override={temperature:p.temperature,until:Date.now()/1000+p.hours*3600};
-    else if(data.operation==='resume'){const room=model.rooms.find(r=>r.id===p.id);room.mode=p.mode;room.override=null;}
+    else if(data.operation==='valve_off'){const room=model.rooms.find(r=>r.id===p.id);room.valve_off=true;room.override=null;}
+    else if(data.operation==='resume'){const room=model.rooms.find(r=>r.id===p.id);room.mode=p.mode;room.override=null;delete room.valve_off;}
     model.revision++;
   }
 };
@@ -83,6 +84,14 @@ q('[data-nav="home"]').click();assert.equal(card.view,'home');
 assert.equal(q('[data-nav="home"]').getAttribute('aria-pressed'),'true');
 q('[data-room]').click();
 assert.equal(q('.room-detail .hero-title h2').textContent,'Chambre enfant');
+assert.equal(q('#valve-power').textContent.trim(),'OFF');
+q('#valve-power').click();await settle();
+assert.equal(calls.at(-1).operation,'valve_off');
+assert.equal(calls.at(-1).payload.id,model.rooms[0].id);
+assert.equal(q('#valve-power').textContent.trim(),'Reprendre le planning');
+q('#valve-power').click();await settle();
+assert.equal(calls.at(-1).operation,'resume');
+assert.equal(q('#valve-power').textContent.trim(),'OFF');
 assert.equal(q('.room-detail-temperature strong').textContent,'19 °C');
 assert.equal(q('.room-detail-target strong').textContent,'20 °C');
 assert.equal(q('.room-detail-override h3').textContent,'Consigne temporaire');

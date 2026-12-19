@@ -1,5 +1,10 @@
 # Historique
 
+## 4.3.5 — 19 décembre 2026
+
+- Bouton OFF dans chaque fiche de pièce. L’arrêt annule la dérogation et reste enregistré après redémarrage. « Reprendre le planning » réactive la programmation sous réserve des pauses externes (fenêtre, interrupteur).
+- Lors du passage de la vanne du mode Auto au mode Chauffage, le module attend cinq secondes après le dernier réglage pour prendre en compte la consigne manuelle pendant trois heures. Les protections contre les retours du planning restent actives.
+
 ## 4.3.4 — 18 décembre 2026
 
 - Trois blocs repliables indépendamment et boutons de validation en bas de page.

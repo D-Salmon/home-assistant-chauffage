@@ -137,7 +137,7 @@ def change(data, operation, payload, now):
             raise ValueError("Ordre des pièces invalide. Rechargez la carte.")
         by_id = {room["id"]: room for room in rooms}
         rooms[:] = [by_id[item] for item in order]
-    elif operation in ("remove_room", "override", "resume", "resync_native", "reset_learning"):
+    elif operation in ("remove_room", "override", "resume", "resync_native", "reset_learning", "valve_off"):
         room = next((r for r in rooms if r["id"] == payload.get("id")), None)
         if room is None:
             raise ValueError("Pièce introuvable.")
@@ -145,13 +145,21 @@ def change(data, operation, payload, now):
             rooms.remove(room)
             for item in settings.get("temperature_sets", {}).values():
                 item["temperatures"].pop(room["id"], None)
+        elif operation == "valve_off":
+            if set(payload) != {"id"}:
+                raise ValueError("Commande OFF invalide.")
+            room["valve_off"] = True
+            room["override"] = None
         elif operation == "resume":
+            room.pop("valve_off", None)
             mode = payload.get("mode", room["mode"])
             if mode not in ("planning", *PROFILES):
                 raise ValueError("Mode de pièce inconnu.")
             room["mode"] = mode
             room["override"] = None
         elif operation == "override":
+            if room.get("valve_off"):
+                raise ValueError("Réactivez la vanne avant de modifier sa consigne.")
             if not settings["enabled"] or settings["absent"]:
                 raise ValueError("Activez le chauffage et quittez l’absence maison.")
             room["override"] = {"temperature": temperature(payload.get("temperature")),
