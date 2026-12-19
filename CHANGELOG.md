@@ -1,5 +1,9 @@
 # Historique
 
+## 4.3.6 — 19 décembre 2026
+
+- Les boutons Accueil et Reprendre le planning restent côte à côte. Le bandeau de chaque pièce affiche le pourcentage réglé pour la chauffe ou le repos selon l’état signalé. Un tiret indique une valeur inconnue. Ce réglage ne mesure pas la position mécanique.
+
 ## 4.3.5 — 19 décembre 2026
 
 - Bouton OFF dans chaque fiche de pièce. L’arrêt annule la dérogation et reste enregistré après redémarrage. « Reprendre le planning » réactive la programmation sous réserve des pauses externes (fenêtre, interrupteur).

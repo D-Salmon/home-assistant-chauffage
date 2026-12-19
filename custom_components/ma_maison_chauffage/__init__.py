@@ -1366,6 +1366,13 @@ class HeatingRuntime:
             self.mqtt_payloads.get(topic, {}).pop("heating_valve_position", None)
             await self.persist()
 
+    @staticmethod
+    def configured_opening(report, action):
+        """Return the applicable TRV setting, never infer physical travel."""
+        key = {"heating": "heating_valve_position", "idle": "idle_valve_position"}.get(action)
+        value = report.get(key) if key else None
+        return value if valid(value) and 0 <= value <= 100 else None
+
     async def regulate_opening(self, room, row, now, keep):
         topic = self.native_topic(room)
         if not topic:
@@ -1545,6 +1552,9 @@ class HeatingRuntime:
                              "next_transition_at": next_at, "next_transition_profile": next_profile,
                              "next_transition_target": next_target,
                              "hvac_action": heat_state, "heat_source": heat_source, "heat_inhibited": heat_inhibited,
+                             "configured_opening": self.configured_opening(
+                                 self.mqtt_payloads.get(source_topic, {}), heat_state)
+                             if state and state["state"] not in ("unknown", "unavailable") else None,
                              "native_schedule": native_status,
                              "native_error": self.native_errors.get(room["id"]),
                              "native_program": deepcopy(self.native_programs.get(room["id"])),

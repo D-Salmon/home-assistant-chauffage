@@ -207,6 +207,16 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.runtime.pause_valve.assert_awaited_once_with(room)
         complete(self.created[1])
 
+    def test_opening_display_follows_reported_action(self):
+        opening = self.runtime.configured_opening
+        report = {"heating_valve_position": 75, "idle_valve_position": 0}
+        self.assertEqual(opening(report, "heating"), 75)
+        self.assertEqual(opening(report, "idle"), 0)
+        self.assertIsNone(opening(report, None))
+        self.assertIsNone(opening({}, "idle"))
+        for value in (-1, 101, "75", True, None):
+            self.assertIsNone(opening({"heating_valve_position": value}, "heating"))
+
     def test_card_off_persists_and_resume_respects_window(self):
         r = self.runtime
         payload = {"id": self.room_id}

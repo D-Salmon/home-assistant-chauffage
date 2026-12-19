@@ -60,7 +60,7 @@ card.view = 'room';card.render();
 assert.match(card.shadowRoot.innerHTML, /class="dial-readout"[^>]*>22 °C</);
 const originalQuery = card.shadowRoot.querySelector;
 const fakeNode = () => ({textContent:'',value:'22',style:{},disabled:false,attributes:{},setAttribute(key,value){this.attributes[key]=value;},getAttribute(key){return this.attributes[key];}});
-const nodes = new Map(['.room-detail-temperature strong','.room-detail-target strong','.room-detail .hero-status strong','.room-detail .hero-status small','.planning-preview','#temperature-dial','#override-temp','.dial-fill','.dial-thumb','.dial-readout','#override-minus','#override-plus'].map(key=>[key,fakeNode()]));
+const nodes = new Map(['.valve-opening b','.room-detail-temperature strong','.room-detail-target strong','.room-detail .hero-status strong','.room-detail .hero-status small','.planning-preview','#temperature-dial','#override-temp','.dial-fill','.dial-thumb','.dial-readout','#override-minus','#override-plus'].map(key=>[key,fakeNode()]));
 nodes.get('#temperature-dial').attributes['aria-disabled']='false';
 nodes.set('.room-detail .hero',{classList:{toggle(){}}});
 card.shadowRoot.querySelector = key => nodes.get(key)||null;

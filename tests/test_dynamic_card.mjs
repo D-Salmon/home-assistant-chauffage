@@ -84,6 +84,14 @@ q('[data-nav="home"]').click();assert.equal(card.view,'home');
 assert.equal(q('[data-nav="home"]').getAttribute('aria-pressed'),'true');
 q('[data-room]').click();
 assert.equal(q('.room-detail .hero-title h2').textContent,'Chambre enfant');
+assert.equal(q('.room-detail .hero-status .valve-opening b').textContent,'—');
+for(const [action,value] of [['heating',75],['idle',0]]){
+  hass.states=states();
+  Object.assign(hass.states['sensor.registry'].attributes.status.rooms[0],{hvac_action:action,configured_opening:value});
+  card.hass=hass;
+  assert.equal(q('.valve-opening b').textContent,value+' %');
+  assert.equal(q('.room-detail .hero').classList.contains('heating'),action==='heating');
+}
 assert.equal(q('#valve-power').textContent.trim(),'OFF');
 q('#valve-power').click();await settle();
 assert.equal(calls.at(-1).operation,'valve_off');

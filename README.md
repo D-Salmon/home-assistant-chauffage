@@ -1,6 +1,6 @@
 # Ma maison — Chauffage Home Assistant
 
-**Version 4.3.5 · Pilotage et anticipation dans les réglages de chaque pièce**
+**Version 4.3.6 · Pilotage et anticipation dans les réglages de chaque pièce**
 
 ## Essayer la régulation proportionnelle
 
