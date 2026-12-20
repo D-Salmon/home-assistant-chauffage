@@ -1,6 +1,6 @@
 # Ma maison — Chauffage Home Assistant
 
-**Version 4.5.0 · PID direct par pièce**
+**Version 4.5.1 · PID direct par pièce**
 
 ## Essayer la régulation proportionnelle
 
@@ -8,7 +8,7 @@ Dans **Pièces → Modifier → Régulation du radiateur**, choisissez **PID dir
 
 Le module nécessite une [SONOFF TRV-ZBT](https://www.zigbee2mqtt.io/devices/TRV-ZBT.html) identifiée par Zigbee2MQTT, une ouverture de chauffe comprise entre 0 et 100 % et une ouverture au repos déjà à 0 %. Laissez ce module seul commander le réglage d’ouverture. Le planning, les dérogations et le bouton OFF restent disponibles.
 
-**PID direct** utilise la température interne ou la sonde externe de la pièce. Tant que la vanne signale une chauffe, il calcule une ouverture de 0 % au plafond choisi au point près. Il peut dépasser le réglage initial. À consigne constante, le calcul se fait chaque minute. Les deux PID calculent au point près. Pour limiter les mouvements du moteur, un écart de 1 ou 2 points entre deux valeurs positives doit persister trois minutes dans le même sens. La fermeture et la reprise depuis zéro échappent à ce filtre. Les commandes restent espacées d’une minute, sauf fermeture prioritaire. À la consigne ou au-dessus, la fermeture a priorité sur la temporisation. Une pièce à 0 % ne demande plus la chaudière, même si la vanne signale encore une chauffe. Le retour à une ouverture positive doit être reçu pour reprendre la demande. Les autres pièces et les temporisations du relais restent indépendantes.
+**PID direct** utilise la température interne ou la sonde externe de la pièce. Tant que la vanne signale une chauffe, il calcule une ouverture de 0 % au plafond choisi au point près. Si la tête reste au repos avec une ouverture de chauffe à 0 % et que la température passe sous la consigne, le PID direct recalcule ce réglage en mode Auto ou Heat. Il conserve le plafond de la pièce et laisse l’ouverture au repos à 0 %. Une pause, une fenêtre ouverte configurée comme déclencheur, le mode OFF ou un défaut empêchent cette reprise. Il peut dépasser le réglage initial. À consigne constante, le calcul se fait chaque minute. Les deux PID calculent au point près. Pour limiter les mouvements du moteur, un écart de 1 ou 2 points entre deux valeurs positives doit persister trois minutes dans le même sens. La fermeture et la reprise depuis zéro échappent à ce filtre. Les commandes restent espacées d’une minute, sauf fermeture prioritaire. À la consigne ou au-dessus, la fermeture a priorité sur la temporisation. Une pièce à 0 % ne demande plus la chaudière, même si la vanne signale encore une chauffe. La demande reprend après confirmation d’un réglage positif et du retour de la vanne en chauffe. Les autres pièces et les temporisations du relais restent indépendantes.
 
 Le PID direct suspend le cumul de l’écart quand le relais est arrêté, inconnu ou que l’ouverture est nulle. Le relais ne confirme pas la combustion. Une montée de température réduit la demande avec une projection sur quatre minutes, limitée à 0,5 °C. Cette correction peut fermer la vanne avant la consigne et ne change aucun horaire du planning.
 

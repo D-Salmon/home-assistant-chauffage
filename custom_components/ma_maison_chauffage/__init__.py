@@ -1397,16 +1397,28 @@ class HeatingRuntime:
         current = report.get("heating_valve_position")
         idle = report.get("idle_valve_position")
         direct = room.get("regulation") == "pid_direct"
+        # Do not let restore_openings reapply a positive setting during a
+        # pause, an OFF command or a telemetry fault while direct PID owns it.
+        if direct and topic in self.opening_limits:
+            keep.add(topic)
         if not valid(current) or not 0 <= current <= 100 or not valid(idle):
             return "Standard · positions Zigbee2MQTT manquantes ou invalides"
         if idle != 0:
             return "Standard · régler l’ouverture au repos à 0 % sur la vanne"
+        if direct and (row.get("hvac_mode") == "off" or row["paused"] or row["fault"]):
+            self.controllers.pop(topic, None)
+            return "Régulation suspendue"
         if (row["fault"] or row["paused"] or not valid(row["target"])
                 or not valid(row["current_temperature"]) or not -10 <= row["current_temperature"] <= 50):
             return "Régulation suspendue"
         keep.add(topic)
         row["heating_opening"] = current
-        if row["hvac_action"] != "heating":
+        # At zero some TRVs stay idle even below target. Re-arm only their
+        # heating setting. Idle position and boiler demand remain untouched.
+        restart = (direct and row["hvac_action"] == "idle" and current == 0
+                   and row.get("hvac_mode") in ("auto", "heat")
+                   and not row["heat_inhibited"] and row["current_temperature"] < row["target"])
+        if row["hvac_action"] != "heating" and not restart:
             self.controllers.pop(topic, None)
             return "Au repos · 0 %" if row["hvac_action"] == "idle" else "Régulation suspendue"
         maximum = room.get("pid_max_opening", 100)
@@ -1445,6 +1457,8 @@ class HeatingRuntime:
                     raise
             self.opening_sent[topic] = now
             await self.write_opening(topic, goal)
+        if restart:
+            return f"Reprise PID · objectif {goal} % · en attente de confirmation"
         return f"Objectif {goal} % · réglage lu {current} %"
 
     async def control_tick(self):
@@ -1586,6 +1600,7 @@ class HeatingRuntime:
                              "planning_target": planning_value, "planning_profile": planning_profile,
                              "next_transition_at": next_at, "next_transition_profile": next_profile,
                              "next_transition_target": next_target,
+                             "hvac_mode": state["state"] if state else None,
                              "hvac_action": heat_state, "heat_source": heat_source, "heat_inhibited": heat_inhibited,
                              "configured_opening": self.configured_opening(
                                  self.mqtt_payloads.get(source_topic, {}), heat_state)

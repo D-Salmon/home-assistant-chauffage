@@ -117,6 +117,35 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
             check(1101, 0)
             row["heat_inhibited"] = False
 
+    def test_direct_idle_zero_recovery(self):
+        r = self.runtime
+        topic = "zigbee2mqtt/test"
+        r.discovered_topics[self.room_id] = topic
+        r.bridge_models = {"zigbee2mqtt/bridge/devices": {"test": "TRV-ZBT"}}
+        report = {"heating_valve_position": 0, "idle_valve_position": 0}
+        r.mqtt_payloads[topic] = report
+        r.opening_limits, r.controllers, r.opening_sent = {topic: 100}, {}, {}
+        r.write_opening = AsyncMock()
+        room = dict(id=self.room_id, regulation="pid_direct", pid_max_opening=63)
+        row = dict(fault=False, paused=False, target=21, current_temperature=17.9,
+                   heat_inhibited=False, hvac_action="idle", hvac_mode="auto")
+        for blocked in (dict(paused=True), dict(hvac_mode="off"), dict(fault=True),
+                        dict(heat_inhibited=True), dict(current_temperature=21),
+                        dict(hvac_action=None)):
+            keep = set()
+            complete(r.regulate_opening(room, {**row, **blocked}, 1000, keep))
+            r.write_opening.assert_not_awaited()
+            self.assertIn(topic, keep)
+        complete(r.regulate_opening({**room, "regulation": "pid"}, row, 1000, set()))
+        r.write_opening.assert_not_awaited()
+        complete(r.regulate_opening(room, row, 1000, set()))
+        r.write_opening.assert_awaited_once_with(topic, 63)
+        complete(r.regulate_opening(room, row, 1010, set()))
+        self.assertEqual(r.write_opening.await_count, 1)
+        report["heating_valve_position"] = 63
+        complete(r.regulate_opening(room, row, 1080, set()))
+        self.assertEqual(r.write_opening.await_count, 1)
+
     def test_direct_pid(self):
         pid = runtime_module.Controller(direct=True)
         self.assertEqual(pid.update(20, 16, 1000, 100), 100)
@@ -269,6 +298,19 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.assertEqual(r.opening_limits, {topic: 37})
         r.data["settings"]["enabled"] = False
         self.assertEqual(last(1491), 37)
+
+        # A TRV reporting idle at zero must be able to restart from a cold boot.
+        r.data["settings"]["enabled"] = True
+        attrs.update(hvac_action="idle", current_temperature=18)
+        report["heating_valve_position"] = 0
+        self.assertEqual(last(1600), 90)
+        self.assertEqual(r.status["heating_count"], 0)
+        report["heating_valve_position"] = 90
+        tick(1601)
+        self.assertEqual(r.status["heating_count"], 0)
+        attrs["hvac_action"] = "heating"
+        tick(1602)
+        self.assertEqual(r.status["heating_count"], 1)
 
     def setUp(self):
         data = runtime_module.initial_data()

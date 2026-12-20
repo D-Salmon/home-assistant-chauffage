@@ -1,5 +1,11 @@
 # Historique
 
+## 4.5.1 — Reprise du PID direct après fermeture
+
+- Sous la consigne, le PID direct peut rétablir une ouverture de chauffe positive quand la tête reste au repos à 0 %.
+- La reprise respecte le plafond de la pièce, les pauses, les défauts et le mode OFF. Elle laisse le réglage au repos à 0 %.
+- La pièce ne sollicite la chaudière qu’après confirmation de la chauffe et d’un réglage positif.
+
 ## 4.5.0 — PID adaptatif
 
 - Plafond indépendant par pièce pour les deux PID, de 1 à 100 %, avec 100 % par défaut.
