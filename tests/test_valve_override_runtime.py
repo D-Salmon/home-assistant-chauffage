@@ -71,10 +71,25 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
 
     def test_pid_per_room(self):
         data = runtime_module.change(self.runtime.data, "save_room",
-                                     {"id": self.room_id, "regulation": "pid"}, 1000)
-        self.assertEqual(data["rooms"][0]["regulation"], "pid")
+                                     {"id": self.room_id, "regulation": "pid_direct"}, 1000)
+        self.assertEqual(data["rooms"][0]["regulation"], "pid_direct")
         with self.assertRaises(ValueError):
             runtime_module.change(data, "save_room", {"id": self.room_id, "regulation": "other"}, 1000)
+
+    def test_legacy_pid_migration(self):
+        r = self.runtime
+        for mode, expected in (("pid", "pid_direct"), ("pid_direct", "pid_direct"),
+                               ("standard", "standard")):
+            saved = r.storage_payload()
+            room = saved["configuration"]["rooms"][0]
+            room.update(regulation=mode, valve_off=True, pid_max_opening=57,
+                        pause_entity="binary_sensor.window")
+            expected_room = dict(room, regulation=expected)
+            r.store.async_load = AsyncMock(return_value=saved)
+            complete(r.load())
+            self.assertEqual(r.data["rooms"][0], expected_room)
+        with self.assertRaises(ValueError):
+            runtime_module.change(r.data, "save_room", {"id": self.room_id, "regulation": "pid"}, 1000)
 
     def test_room_opening_limit_validation(self):
         def save(data, **values):
@@ -94,28 +109,27 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         r.bridge_models = {"zigbee2mqtt/bridge/devices": {"test": "TRV-ZBT"}}
         row = dict(fault=False, paused=False, target=21, current_temperature=16,
                    heat_inhibited=False, hvac_action="heating")
-        for mode in ("pid", "pid_direct"):
-            room = dict(id=self.room_id, regulation=mode)
-            report = {"heating_valve_position": 20, "idle_valve_position": 0}
-            r.mqtt_payloads[topic] = report
-            r.opening_limits, r.controllers, r.opening_sent = {}, {}, {}
-            r.write_opening = AsyncMock()
-            def check(now, expected):
-                r.write_opening.reset_mock()
-                complete(r.regulate_opening(room, row, now, set()))
-                r.write_opening.assert_awaited_once_with(topic, expected)
-                self.assertEqual(r.opening_limits[topic], 20)
-            check(1000, 100)
-            report["heating_valve_position"] = 100
-            room["pid_max_opening"] = 98
-            check(1001, 98)
-            r.controllers.clear()
-            report["heating_valve_position"] = 0
-            check(1100, 98)
-            row["heat_inhibited"] = True
-            report["heating_valve_position"] = 98
-            check(1101, 0)
-            row["heat_inhibited"] = False
+        room = dict(id=self.room_id, regulation="pid_direct")
+        report = {"heating_valve_position": 20, "idle_valve_position": 0}
+        r.mqtt_payloads[topic] = report
+        r.opening_limits, r.controllers, r.opening_sent = {}, {}, {}
+        r.write_opening = AsyncMock()
+        def check(now, expected):
+            r.write_opening.reset_mock()
+            complete(r.regulate_opening(room, row, now, set()))
+            r.write_opening.assert_awaited_once_with(topic, expected)
+            self.assertEqual(r.opening_limits[topic], 20)
+        check(1000, 100)
+        report["heating_valve_position"] = 100
+        room["pid_max_opening"] = 98
+        check(1001, 98)
+        r.controllers.clear()
+        report["heating_valve_position"] = 0
+        check(1100, 98)
+        row["heat_inhibited"] = True
+        report["heating_valve_position"] = 98
+        check(1101, 0)
+        row["heat_inhibited"] = False
 
     def test_direct_idle_zero_recovery(self):
         r = self.runtime
@@ -136,8 +150,6 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
             complete(r.regulate_opening(room, {**row, **blocked}, 1000, keep))
             r.write_opening.assert_not_awaited()
             self.assertIn(topic, keep)
-        complete(r.regulate_opening({**room, "regulation": "pid"}, row, 1000, set()))
-        r.write_opening.assert_not_awaited()
         complete(r.regulate_opening(room, row, 1000, set()))
         r.write_opening.assert_awaited_once_with(topic, 63)
         complete(r.regulate_opening(room, row, 1010, set()))
@@ -147,7 +159,7 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.assertEqual(r.write_opening.await_count, 1)
 
     def test_direct_pid(self):
-        pid = runtime_module.Controller(direct=True)
+        pid = runtime_module.Controller()
         self.assertEqual(pid.update(20, 16, 1000, 100), 100)
         self.assertEqual(pid.update(20, 20, 1010, 100), 0)
         self.assertEqual(pid.integral, 0)
@@ -155,20 +167,19 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
         self.assertEqual(pid.update(20, 19.2, 1012, 100), 36)
 
     def test_small_steps_and_direction_change(self):
-        for direct in (True, False):
-            pid = runtime_module.Controller(direct=direct)
-            self.assertEqual(pid.update(20, 19.9, 1000, 100), 5)
-            self.assertTrue(pid.defer(37, 36, 1000))
-            self.assertTrue(pid.defer(37, 35, 1179))
-            self.assertFalse(pid.defer(37, 36, 1180))
-            self.assertTrue(pid.defer(37, 38, 1181))
-            self.assertFalse(pid.defer(37, 0, 1182))
-            self.assertFalse(pid.defer(0, 1, 1183))
-            self.assertFalse(pid.defer(38, 35, 1184))
-            self.assertEqual(pid.update(20, 20, 1010, 100), 0)
+        pid = runtime_module.Controller()
+        self.assertEqual(pid.update(20, 19.9, 1000, 100), 5)
+        self.assertTrue(pid.defer(37, 36, 1000))
+        self.assertTrue(pid.defer(37, 35, 1179))
+        self.assertFalse(pid.defer(37, 36, 1180))
+        self.assertTrue(pid.defer(37, 38, 1181))
+        self.assertFalse(pid.defer(37, 0, 1182))
+        self.assertFalse(pid.defer(0, 1, 1183))
+        self.assertFalse(pid.defer(38, 35, 1184))
+        self.assertEqual(pid.update(20, 20, 1010, 100), 0)
 
     def test_relay_and_integral(self):
-        pid = runtime_module.Controller(direct=True)
+        pid = runtime_module.Controller()
         for t in range(0, 601, 60):
             self.assertEqual(pid.update(20, 19, t, 100, powered=False), 45)
         self.assertEqual(pid.update(20, 19, 660, 100, powered=True), 45)
@@ -195,7 +206,7 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
 
     def test_prediction_learns_per_room(self):
         def simulate(profile, outdoor=2):
-            c = runtime_module.Controller(direct=True)
+            c = runtime_module.Controller()
             c.update(20, 19.4, 0, 100, powered=True)
             return c.update(20, 19.6, 60, 100, profile=profile, powered=True,
                             opening=50, outdoor=outdoor)
@@ -231,7 +242,7 @@ class ValveOverrideRuntimeTests(unittest.TestCase):
             return [call.args[2] for call in r.service.await_args_list if call.args[0] == "mqtt"]
 
         self.assertEqual(tick(1100), [])
-        room["regulation"] = "pid"
+        room["regulation"] = "pid_direct"
         report["idle_valve_position"] = 10
         self.assertEqual(tick(1101), [])
         report["idle_valve_position"] = 0

@@ -70,7 +70,6 @@ def learned(profile, key):
 
 @dataclass
 class Controller:
-    direct: bool = False
     target: float | None = None
     measured: float = 0
     sampled: float = 0
@@ -121,7 +120,7 @@ class Controller:
         # Predict only while actually rising. Never use stored heat alone to
         # prevent a cold room from starting a cycle.
         self.prediction = 0
-        if self.direct and self.trend > 0:
+        if self.trend > 0:
             profile = profile or {}
             rate = learned(profile, heat_band(opening)) if powered and opening else 0
             loss = learned(profile, cooling_band(outdoor))
@@ -132,7 +131,7 @@ class Controller:
         # Integrate only across complete powered samples in direct mode.
         if self.prediction >= error:
             self.integral = 0
-        elif (not self.direct or (powered and self.powered)) and base + self.integral < maximum:
+        elif powered and self.powered and base + self.integral < maximum:
             self.integral = min(60, self.integral + error * dt)
         self.powered = powered
         self.target, self.measured, self.sampled = target, measured, now

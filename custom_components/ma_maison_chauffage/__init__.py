@@ -149,6 +149,8 @@ class HeatingRuntime:
         for key, value in initial_data()["settings"].items():
             self.data["settings"].setdefault(key, value)
         for room in self.data["rooms"]:
+            if room.get("regulation") == "pid":
+                room["regulation"] = "pid_direct"
             room.setdefault("last_seen", "")
             room.setdefault("pause_entity", "")
             room.setdefault("external_temperature_sensor", "")
@@ -1396,26 +1398,25 @@ class HeatingRuntime:
         report = self.mqtt_payloads.get(topic, {})
         current = report.get("heating_valve_position")
         idle = report.get("idle_valve_position")
-        direct = room.get("regulation") == "pid_direct"
         # Do not let restore_openings reapply a positive setting during a
         # pause, an OFF command or a telemetry fault while direct PID owns it.
-        if direct and topic in self.opening_limits:
+        if topic in self.opening_limits:
             keep.add(topic)
         if not valid(current) or not 0 <= current <= 100 or not valid(idle):
             return "Standard · positions Zigbee2MQTT manquantes ou invalides"
         if idle != 0:
             return "Standard · régler l’ouverture au repos à 0 % sur la vanne"
-        if direct and (row.get("hvac_mode") == "off" or row["paused"] or row["fault"]):
+        if row.get("hvac_mode") == "off" or row["paused"] or row["fault"]:
             self.controllers.pop(topic, None)
             return "Régulation suspendue"
-        if (row["fault"] or row["paused"] or not valid(row["target"])
+        if (not valid(row["target"])
                 or not valid(row["current_temperature"]) or not -10 <= row["current_temperature"] <= 50):
             return "Régulation suspendue"
         keep.add(topic)
         row["heating_opening"] = current
         # At zero some TRVs stay idle even below target. Re-arm only their
         # heating setting. Idle position and boiler demand remain untouched.
-        restart = (direct and row["hvac_action"] == "idle" and current == 0
+        restart = (row["hvac_action"] == "idle" and current == 0
                    and row.get("hvac_mode") in ("auto", "heat")
                    and not row["heat_inhibited"] and row["current_temperature"] < row["target"])
         if row["hvac_action"] != "heating" and not restart:
@@ -1424,11 +1425,11 @@ class HeatingRuntime:
         maximum = room.get("pid_max_opening", 100)
         controller = self.controllers.get(topic)
         limit_changed = controller is not None and controller.maximum != maximum
-        if controller is None or controller.direct != direct or limit_changed:
-            controller = self.controllers[topic] = Controller(direct=direct, maximum=maximum)
+        if controller is None or limit_changed:
+            controller = self.controllers[topic] = Controller(maximum=maximum)
         previous = controller.requested
         if row["heat_inhibited"]:
-            controller = self.controllers[topic] = Controller(direct=direct, maximum=maximum, requested=0)
+            controller = self.controllers[topic] = Controller(maximum=maximum, requested=0)
             goal = 0
         else:
             goal = controller.update(row["target"], row["current_temperature"], now,
@@ -1437,8 +1438,7 @@ class HeatingRuntime:
                                      profile=getattr(self, "thermal_profiles", {}).get(room["id"]),
                                      opening=current, outdoor=row.get("outdoor_temperature"))
         row["pid_goal"] = goal
-        if direct:
-            row["pid_prediction"] = round(controller.prediction, 2)
+        row["pid_prediction"] = round(controller.prediction, 2)
         if current <= maximum and controller.defer(current, goal, now):
             return f"Réglage {current} % · calcul {goal} % · stabilisation"
         if current == goal:
@@ -1639,11 +1639,11 @@ class HeatingRuntime:
                     row["pid_relay"] = actual
                 else:
                     getattr(self, "thermal_windows", {}).pop(key, None)
-                if room.get("regulation") in ("pid", "pid_direct") and s["enabled"]:
+                if room.get("regulation") == "pid_direct" and s["enabled"]:
                     try:
                         row["regulation_status"] = await self.regulate_opening(room, row, now, keep, actual)
                     except Exception:
-                        _LOGGER.exception("Échec du réglage proportionnel pour %s", room["entity"])
+                        _LOGGER.exception("Échec du PID direct pour %s", room["entity"])
                         row["regulation_status"] = "Échec de la commande d’ouverture"
                     # The TRV may still report heating with its opening set to zero.
                     if (row["id"] in heating and (row.get("pid_goal") == 0

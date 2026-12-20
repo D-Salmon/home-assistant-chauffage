@@ -87,7 +87,7 @@ def change(data, operation, payload, now):
         }
         room.update({key: value for key, value in payload.items() if key not in ("resume_override", "custom_temperatures")})
         room["name"] = label(room.get("name"))
-        if room.get("regulation", "standard") not in ("standard", "pid", "pid_direct"):
+        if room.get("regulation", "standard") not in ("standard", "pid_direct"):
             raise ValueError("Régulation inconnue.")
         limit = room.setdefault("pid_max_opening", 100)
         if type(limit) is not int or not 1 <= limit <= 100:

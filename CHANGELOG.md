@@ -1,5 +1,11 @@
 # Historique
 
+## 4.6.0 — Standard et PID direct
+
+- Les réglages du radiateur proposent désormais Standard et PID direct adaptatif.
+- Les pièces en PID expérimental passent au PID direct au chargement. Les plafonds, pauses, plannings et consignes sont conservés.
+- Les pièces déjà en Standard ou en PID direct gardent leur mode.
+
 ## 4.5.1 — Reprise du PID direct après fermeture
 
 - Sous la consigne, le PID direct peut rétablir une ouverture de chauffe positive quand la tête reste au repos à 0 %.
