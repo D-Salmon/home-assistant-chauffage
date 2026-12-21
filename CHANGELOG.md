@@ -1,5 +1,11 @@
 # Historique
 
+## 4.6.1 — Historique depuis l’accueil
+
+- Bouton Historique des températures dans la fiche de chaque pièce ouverte depuis l’accueil.
+- Retour direct à la même pièce et conservation de l’accès depuis Pièces.
+- Aucune modification du pilotage du chauffage ni de la régulation PID.
+
 ## 4.6.0 — Standard et PID direct
 
 - Les réglages du radiateur proposent désormais Standard et PID direct adaptatif.
