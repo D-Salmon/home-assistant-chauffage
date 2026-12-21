@@ -42,7 +42,7 @@ Une intégration locale conserve une seule liste de pièces pour l’affichage, 
 - Synchronisation du planning hebdomadaire des Sonoff TRV-ZBT compatibles, aperçu des sept jours et bouton de resynchronisation par vanne.
 - Journal des envois et confirmations MQTT, différences par journée et aperçu des consignes calculées pour les prochaines 24 heures.
 - Alertes de santé par pièce avec batterie faible lorsqu’elle est publiée par la vanne, ainsi qu’une remise à zéro indépendante de l’apprentissage.
-- Courbe d’historique interactive : déplacer la souris ou le doigt pour afficher un trait vertical, l’heure, la température mesurée et la consigne.
+- Courbe d’historique interactive accessible depuis **Accueil → choisir une pièce → Historique des températures** ou depuis **Pièces → Historique** : déplacer la souris ou le doigt pour afficher un trait vertical, l’heure, la température mesurée et la consigne.
 - Pause par pièce avec un capteur d’ouverture, un interrupteur d’aide ou un switch : la pièce est suspendue tant que l’entité est active.
 
 Un radiateur de salle de bain reste ouvert et chauffe avec le circuit. Il ne nécessite pas d’entité de commande supplémentaire.

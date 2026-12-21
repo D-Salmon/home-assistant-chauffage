@@ -46,6 +46,7 @@ assert.match(card.shadowRoot.innerHTML,/>Externe</);
 card.view='room';card.selected='r1';card.render();
 assert.doesNotMatch(card.shadowRoot.innerHTML,/Pilotage et anticipation/);
 assert.match(card.shadowRoot.innerHTML,/Réglages de la pièce/);
+assert.match(card.shadowRoot.innerHTML,/class="room-history-button" data-history="r1"[^>]*>.*Historique des températures/);
 assert.doesNotMatch(card.shadowRoot.innerHTML,/Températures de la pièce/);
 assert.doesNotMatch(card.shadowRoot.innerHTML,/name="temperature_(?:confort|eco|set_children)"/);
 card.view='settings';card.render();
@@ -81,6 +82,26 @@ assert.match(card.shadowRoot.innerHTML,/\.history-tooltip\[hidden\]\{display:non
   await card.loadRoomHistory();
   assert.equal(card.historyData.length,1);
   assert.match(card.shadowRoot.innerHTML,/7 jours/);
+  // Exercise the actual navigation and back-button handlers from both entry points.
+  const historyButton={dataset:{history:'r1'}}, backButton={};
+  card.shadowRoot.querySelector=selector=>selector==='#history-back'&&card.view==='history'?backButton:null;
+  card.shadowRoot.querySelectorAll=selector=>selector==='[data-history]'&&['room','manage'].includes(card.view)?[historyButton]:[];
+  card.navigate('room','r1');
+  historyButton.onclick();
+  assert.equal(card.view,'history');
+  assert.equal(card.selected,'r1');
+  assert.match(card.shadowRoot.innerHTML,/id="history-back"[^>]*>.*<span>Chambre<\/span>/);
+  assert.match(card.shadowRoot.innerHTML,/data-nav="home" aria-pressed="true"/);
+  backButton.onclick();
+  assert.equal(card.view,'room');
+  assert.equal(card.selected,'r1');
+  card.navigate('manage');
+  historyButton.onclick();
+  assert.equal(card.view,'history');
+  assert.match(card.shadowRoot.innerHTML,/id="history-back"[^>]*>.*<span>Pièces<\/span>/);
+  assert.match(card.shadowRoot.innerHTML,/data-nav="manage" aria-pressed="true"/);
+  backButton.onclick();
+  assert.equal(card.view,'manage');
   console.log('rooms, settings and history render OK');
 })().catch(error=>{console.error(error);process.exitCode=1;});
 
