@@ -1,6 +1,6 @@
 # Ma maison — Chauffage Home Assistant
 
-**Version 4.6.1 · PID direct par pièce**
+**Version 4.6.2 · PID direct par pièce**
 
 ## Choisir entre Standard et PID direct
 

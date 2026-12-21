@@ -47,6 +47,7 @@ card.view='room';card.selected='r1';card.render();
 assert.doesNotMatch(card.shadowRoot.innerHTML,/Pilotage et anticipation/);
 assert.match(card.shadowRoot.innerHTML,/Réglages de la pièce/);
 assert.match(card.shadowRoot.innerHTML,/class="room-history-button" data-history="r1"[^>]*>.*Historique des températures/);
+assert.match(card.shadowRoot.innerHTML,/<\/form>\s*<button type="button" class="room-history-button"[^>]*>[\s\S]*?<\/button>\s*<button type="button" class="room-settings-link"/);
 assert.doesNotMatch(card.shadowRoot.innerHTML,/Températures de la pièce/);
 assert.doesNotMatch(card.shadowRoot.innerHTML,/name="temperature_(?:confort|eco|set_children)"/);
 card.view='settings';card.render();

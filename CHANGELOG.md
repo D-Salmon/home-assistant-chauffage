@@ -1,5 +1,10 @@
 # Historique
 
+## 4.6.2 — Position du bouton Historique
+
+- Dans la fiche de la pièce, le bouton Historique des températures est placé juste au-dessus de Réglages de la pièce.
+- Aucun changement des courbes ni du pilotage du chauffage.
+
 ## 4.6.1 — Historique depuis l’accueil
 
 - Bouton Historique des températures dans la fiche de chaque pièce ouverte depuis l’accueil.

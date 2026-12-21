@@ -1,7 +1,7 @@
 /* Dynamic Ma maison card. One persisted room registry for UI and heating. */
 (() => {
   const DOMAIN='ma_maison_chauffage';
-  const CARD_VERSION='4.6.1';
+  const CARD_VERSION='4.6.2';
   const PROFILES={confort:'Confort',eco:'Éco',nuit:'Nuit',absent:'Absent'};
   const STATE_LABELS={planning:'Planning',manuel:'Manuel',...PROFILES};
   const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -265,7 +265,6 @@
             </div>
           </header>
           <div class="room-detail-body">
-            <button type="button" class="room-history-button" data-history="${esc(room.id)}"><ha-icon icon="mdi:chart-line" aria-hidden="true"></ha-icon>Historique des températures<span aria-hidden="true">›</span></button>
             <form id="override-form" class="room-detail-override"><h3>Consigne temporaire</h3><p class="valve-feedback" role="status">${esc(this.valveFeedback(room,activeOverride?.temperature??live.target))}</p>${activeOverride?`<p class="override-until">Consigne active jusqu’au ${esc(new Date(activeOverride.until*1000).toLocaleString('fr-FR'))}.</p>`:''}<p>Déplacez le repère sur l’arc pour choisir la température, puis indiquez la durée.</p>
               <div class="dial-wrap"><svg id="temperature-dial" class="temperature-dial" viewBox="0 0 240 205" role="slider" tabindex="${canOverride?'0':'-1'}" aria-label="Consigne temporaire" aria-valuemin="5" aria-valuemax="25" aria-valuenow="${overrideValue}" aria-valuetext="${temp(overrideValue)}" aria-disabled="${!canOverride}">
                 <path class="dial-track" d="M 56.36 168.64 A 90 90 0 1 1 183.64 168.64" pathLength="100"></path>
@@ -274,6 +273,7 @@
               </svg><div class="dial-center"><div class="dial-adjust"><button type="button" id="override-minus" aria-label="Diminuer la consigne temporaire de 0,5 °C" ${!canOverride||overrideValue<=5?'disabled':''}>−</button><strong class="dial-readout" aria-live="polite">${temp(overrideValue)}</strong><button type="button" id="override-plus" aria-label="Augmenter la consigne temporaire de 0,5 °C" ${!canOverride||overrideValue>=25?'disabled':''}>+</button></div><span class="dial-caption">Consigne souhaitée</span></div><div class="dial-limits"><span>5 °C</span><span>25 °C</span></div></div>
               <div class="profiles override-fields"><div><label for="override-temp">Température précise (°C)</label><input id="override-temp" name="temperature" type="number" min="5" max="25" step="0.5" value="${overrideValue}" ${canOverride?'':'disabled'} required></div><div><label for="hours">Durée (h)</label><input id="hours" name="hours" type="number" min="0.5" max="12" step="0.5" value="3" ${canOverride?'':'disabled'} required></div></div>
               <div class="actions"><button class="primary" type="submit" ${canOverride?'':'disabled'}>Appliquer</button><button type="button" id="resume" ${room.valve_off?"hidden":""}>Retour au planning</button><span class="planning-preview">Mode actuel : ${esc(profile)} · Planning actuel : ${esc(planningProfile)} à ${temp(live.planning_target)}</span></div>${canOverride?'':'<p class="override-unavailable">Pour appliquer une consigne temporaire, activez le chauffage et quittez l’absence maison.</p>'}</form>
+            <button type="button" class="room-history-button" data-history="${esc(room.id)}"><ha-icon icon="mdi:chart-line" aria-hidden="true"></ha-icon>Historique des températures<span aria-hidden="true">›</span></button>
             <button type="button" class="room-settings-link" data-edit="${esc(room.id)}"><ha-icon icon="mdi:cog-outline" aria-hidden="true"></ha-icon>Réglages de la pièce</button>
           </div></section>`;
       }
